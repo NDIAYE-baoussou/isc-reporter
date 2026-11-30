@@ -24,6 +24,7 @@ import html
 import json
 import logging
 import re
+import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -100,6 +101,8 @@ def fetch(isc, wanted: list[str] | None = None) -> LifecycleData:
             setattr(objects, attribute, [o for o in listed if isinstance(o, dict)])
         except Exception as exc:
             objects.notes.append(f"{snapshot.KINDS[kind].label} not read ({error_message(exc)}).")
+    log.info("Workflows: %s, connector rules: %s read; reading the mappings of %s profile(s)",
+             len(objects.workflows or []), len(objects.rules or []), len(profiles))
     return LifecycleData(profiles, transforms, states, policies, objects, isc.base_url, notes + objects.notes)
 
 
@@ -642,10 +645,23 @@ def _clean(data: LifecycleData) -> LifecycleData:
 
 def analyse(data: LifecycleData) -> Result:
     data = _clean(data)
+    objects = data.objects
+    log.info("Looking for the lifecycle states in %d role(s), %d segment(s), %d workflow(s), %d connector "
+             "rule(s), the transforms and the provisioning policies", len(objects.roles or []),
+             len(objects.segments or []), len(objects.workflows or []), len(objects.rules or []))
     found = uses(data)
     profiles = sorted(data.profiles, key=lambda p: (p.get("priority") if isinstance(p.get("priority"), int)
                                                     else 0, str(p.get("name", "")).lower()))
-    docs = [document(profile, data) for profile in profiles]
+    docs = []
+    for number, profile in enumerate(profiles, 1):
+        name = profile.get("name", "")
+        log.info("Profile %d/%d, %s: reading its cloudLifecycleState mapping", number, len(profiles), name)
+        start = time.perf_counter()
+        doc = document(profile, data)
+        log.info("Profile %d/%d, %s: %d rule(s), %d state(s), %d transition(s) (%.1f s)", number,
+                 len(profiles), name, len(doc.rules), len(doc.states), len(doc.transitions),
+                 time.perf_counter() - start)
+        docs.append(doc)
     for doc in docs:
         for transition in doc.transitions:
             transition.workflows = _workflows_on(transition, found)

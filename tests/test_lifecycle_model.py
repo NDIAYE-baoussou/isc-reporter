@@ -170,3 +170,36 @@ def test_too_many_combinations(monkeypatch):
     monkeypatch.setattr(model, "MAX_COMBINATIONS", 4)
     _, rules, found, _, note = decide(VELOCITY)
     assert not found and note.startswith("The mapping combines too many conditions")
+
+
+def long_chain(branches: int, tests: int = 3) -> dict:
+    """``#if($a0 == 'Y' && $b0 == 'Y' && $c0 == 'Y')... #elseif(...)``, each branch on its own attributes."""
+    attrs, parts = {}, []
+    for i in range(branches):
+        names = [f"{letter}{i}" for letter in "abc"[:tests]]
+        attrs.update({name: account(name) for name in names})
+        test = " && ".join(f"${name} == 'Y'" for name in names)
+        parts.append(f"{'#if' if i == 0 else '#elseif'}({test}){('leave', 'inactive')[i % 2]}")
+    return {"type": "static", "attributes": {**attrs, "value": "".join(parts) + "#{else}active#end"}}
+
+
+def test_a_long_elseif_chain_stays_small():
+    # A condition with three tests is false in three ways: what follows it was repeated for each, and
+    # twelve branches gave 797,161 rules (the report seemed blocked). The first false case decides alone.
+    built = model.build(long_chain(12), {})
+    assert len(built.rules) == 13 and not built.notes
+    assert model.condition_text(built.rules[1].when) == "HR.a1 is 'Y' and HR.b1 is 'Y' and HR.c1 is 'Y'"
+    assert built.rules[-1] == model.Rule(value="active")
+    _, rules, found, used, _ = decide(long_chain(2), STATES, {})
+    assert set(found) == {("leave", "inactive"), ("inactive", "leave"), ("leave", "active"),
+                          ("active", "leave"), ("inactive", "active"), ("active", "inactive")}
+
+
+def test_a_mapping_with_too_many_rules(monkeypatch):
+    monkeypatch.setattr(model, "MAX_RULES", 5)
+    lookup = {"type": "lookup", "attributes": {"input": account("code"), "table": {
+        **{f"C{i}": f"state{i}" for i in range(8)}, "default": "active"}}}
+    built = model.build({"type": "firstValid", "attributes": {"values": [lookup, "active"]}}, {})
+    assert [rule.unknown for rule in built.rules] == [True]
+    assert built.notes == ["The mapping has more than 5 cases: it is not read as rules, and the transitions "
+                           "are not drawn."]

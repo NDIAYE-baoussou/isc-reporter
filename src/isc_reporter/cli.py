@@ -479,6 +479,9 @@ def _lifecycle(args) -> int:
     base = _base(args, "lifecycle")
     for fmt in dict.fromkeys(args.format):
         path = base + "." + fmt
+        label = "Word" if fmt == "docx" else fmt.upper()
+        log.info("Writing the %s file", label)
+        start = time.perf_counter()
         if fmt == "xlsx":
             report.write_xlsx(path, result, args.title or "")
         elif fmt == "pdf":
@@ -487,7 +490,7 @@ def _lifecycle(args) -> int:
             report.write_docx(path, result, args.title or "")
         else:
             report.write_html(path, result, args.title or "")
-        log.info("%s: %s", "Word" if fmt == "docx" else fmt.upper(), path)
+        log.info("%s: %s (%.1f s)", label, path, time.perf_counter() - start)
     for doc in result.docs:
         log.info("%s: %d lifecycle state(s), %d transition(s)%s", doc.name, len(doc.states),
                  len(doc.transitions), "" if doc.mapping else " (cloudLifecycleState not mapped)")

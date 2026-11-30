@@ -36,6 +36,7 @@ OTHER = "\x00other"                 # in the values of a condition: any value no
 MAX_DEPTH = 14
 MAX_CASES = 256                     # a condition with more cases than this is not split up
 MAX_COMBINATIONS = 20_000           # transitions are not searched beyond this many combinations
+MAX_RULES = 1_000                   # a mapping with more rules than this is not read as rules
 
 #: Targets that are not lifecycle states (see :func:`resolve`).
 NO_VALUE, NOT_STATE, OTHER_VALUE, UNKNOWN = "?none", "?value:", "?other:", "?unknown:"
@@ -240,7 +241,12 @@ def _cut(rules: list[Rule]) -> list[Rule]:
 def build(definition, transforms: dict[str, dict] | None = None) -> Model:
     """The decision list of a ``cloudLifecycleState`` mapping."""
     context = _Context(transforms or {})
-    rules = _join(_cut(_rules(definition, context)))
+    try:
+        rules = _join(_cut(_rules(definition, context)))
+    except TooComplex:
+        rules = [Rule(dynamic="the mapping, which has too many cases to be listed", unknown=True)]
+        context.notes.append(f"The mapping has more than {MAX_RULES} cases: it is not read as rules, and "
+                             "the transitions are not drawn.")
     return Model(rules, list(dict.fromkeys(context.notes)), _refreshed(definition, transforms or {}))
 
 
@@ -369,9 +375,10 @@ def _static(attrs: dict, context: _Context) -> list[Rule]:
 
 
 def _branch(cases, yes: list[Rule], no: list[Rule]) -> list[Rule]:
-    out = []
-    for when, truth in cases:
+    out: list[Rule] = []
+    for when, truth in _ordered(cases):
         out += _prefix(when, yes if truth else no)
+        _bounded(out)
     return _cut(out)
 
 
@@ -494,7 +501,9 @@ def _lookup(attrs: dict, context: _Context) -> list[Rule]:
             when = _merge(rule.when, ((value_atom(rule.subject, matching), True),))
             if when is not None:
                 out += _prefix(when, result(json.loads(encoded)))
+                _bounded(out)
         out += _prefix(rule.when, result(table.get("default")))
+        _bounded(out)
     return _cut(out)
 
 
@@ -514,7 +523,7 @@ def _first_valid(attrs: dict, context: _Context) -> list[Rule]:
                 if merged is not None:
                     out.append(replace(rule, when=merged))
     out.append(Rule(value="", note="every choice of firstValid is empty: no value"))
-    return _cut(out)
+    return _cut(_bounded(out))
 
 
 def _reference(attrs: dict, context: _Context) -> list[Rule]:
@@ -639,9 +648,30 @@ def _single(cases) -> Atom | None:
 
 
 def _check(cases: list) -> list:
+    cases = _ordered(cases)
     if len(cases) > MAX_CASES:
         raise TooComplex
     return cases
+
+
+def _ordered(cases: list) -> list:
+    """The cases, read in order (the first that holds decides), with the last ones that give the same
+    result as the final unconditional one replaced by it: ``a && b && c`` is false in three ways, and what
+    follows the condition would otherwise be repeated for each, so a chain of ``#elseif`` would grow
+    exponentially. The result is the same."""
+    if not cases or cases[-1][0]:
+        return cases
+    truth = cases[-1][1]
+    end = len(cases) - 1
+    while end > 0 and cases[end - 1][1] == truth:
+        end -= 1
+    return [*cases[:end], ((), truth)]
+
+
+def _bounded(rules: list[Rule]) -> list[Rule]:
+    if len(rules) > MAX_RULES:
+        raise TooComplex
+    return rules
 
 
 def _not(cases: list) -> list:
@@ -850,12 +880,13 @@ def _chain(branches: list, otherwise, context: _Context) -> list[Rule]:
     yes = _evaluate(body, context)
     rest = None
     out: list[Rule] = []
-    for when, truth in cases:
+    for when, truth in _ordered(cases):
         if truth:
             out += _prefix(when, yes)
         else:
             rest = rest if rest is not None else _chain(branches[1:], otherwise, context)
             out += _prefix(when, rest)
+        _bounded(out)
     return _cut(out)
 
 

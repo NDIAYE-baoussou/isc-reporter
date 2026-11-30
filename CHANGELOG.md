@@ -5,6 +5,14 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `lifecycle` no longer seems blocked on a `cloudLifecycleState` mapping with a long `#if` /
+  `#elseif` chain whose conditions combine several tests: what follows each condition was repeated
+  for each way it can be false, so the rules grew exponentially (12 branches of 3 tests: 797,161
+  rules). They now grow with the length of the chain, with the same result. A mapping that still
+  gives more than 1,000 rules is reported as too complex instead of being read. The log now shows
+  each step after the tenant is read: the search for uses of the states, each profile with how long
+  its mapping took, and each file written.
+
 ## [0.8.1] - 2026-11-30
 
 - Publishes the changes of 0.8.0, which PyPI refused: the package summary was longer than its
