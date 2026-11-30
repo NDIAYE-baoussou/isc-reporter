@@ -9,7 +9,9 @@ the [issues](https://github.com/NDIAYE-baoussou/isc-reporter/issues).
 - **Reports**: search, certification campaigns, identity attribute changes, the status and
   capabilities of the sources (health, how ISC provisions them, last aggregation), identity
   attribute mappings with where each attribute is used and how the named transforms depend on
-  each other (trees and an interactive map), leavers who still have access.
+  each other (trees and an interactive map), a map of the lifecycle states of each identity profile
+  with the condition of each transition and what uses the states, the documentation of every source
+  with a map of the source landscape and the data flow of each source, leavers who still have access.
 - **Configuration checks**: transform analysis (broken, risky, repeated or needlessly complex
   transforms) with optimized drafts that give the same result, and an optimization plan for the
   whole tenant: fewer named transforms, fewer transform steps per identity.

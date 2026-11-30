@@ -26,8 +26,10 @@ have reviewed.
   managers and auditors.*
 - **Understand the configuration.** How every identity attribute is computed, in plain words,
   where else it is used (transforms, provisioning policies), how the named transforms depend on
-  each other, what is broken, risky or repeated in the transforms with optimized drafts, and checks
-  for likely mistakes. *For ISC engineers and architects.*
+  each other, a map of the lifecycle states of each identity profile with what moves an identity
+  from one to another, the documentation of every source with where its data comes from and goes,
+  what is broken, risky or repeated in the transforms with optimized drafts, and checks for likely
+  mistakes. *For ISC engineers and architects.*
 - **Change safely.** Before replacing a source, enabling attribute synchronization or enabling a
   role, see what would be impacted, updated or provisioned, with draft JSON to review. *For
   implementation teams and consultants.*
@@ -47,7 +49,9 @@ have reviewed.
 | `campaigns` | Certification campaign dashboard: progress, approved / revoked / pending decisions by access type, reviewer workload, overdue certifications, and every reviewed item for audit evidence. | xlsx, pdf | Beta |
 | `changes` | Identity attribute changes **with old and new values** over a period (e.g. department and manager changes of the last 30 days), which ISC search cannot show. | xlsx, pdf, csv | Beta |
 | `sources` | Status and capabilities of every source: health and virtual appliance cluster, **how ISC provisions it** (its connector, a service desk integration or manual work items), features (provisioning, enable / disable, passwords, unlock...), provisioning policies, account correlation, attribute synchronization, aggregation schedule and last aggregation, accounts and uncorrelated accounts, with checks. | xlsx, pdf, csv | Experimental |
+| `source-doc` | Documentation of the sources: what each one is and how it is connected, its account schema (what reads and writes each attribute), **the identity attributes it feeds and what ISC writes to it** (each provisioning policy field in plain words, with where its value comes from), correlation, what the lifecycle states do to its accounts, its access profiles, and **everything that depends on it**; a **map of all the sources** (who creates and feeds the identities, where ISC writes) and the **data flow of each source**; with checks. | xlsx, pdf, docx (Word), interactive html | Experimental |
 | `mappings` | How every identity attribute is built, profile by profile: source, account attribute, transforms, a plain-language explanation, where else the attribute is used, and checks for likely mistakes; how the named transforms depend on each other, as trees and as an interactive map; what each lifecycle state provisions, source by source. | xlsx, pdf, interactive html | Beta |
+| `lifecycle` | Documentation of the lifecycle states of each identity profile: **a map of the states with the condition of every transition** (*HR.endDate is reached*, *HR.status becomes 'LEAVE'*), read from the `cloudLifecycleState` mapping; the mapping as ordered rules; what each state does (accounts, access profiles, notifications); **everything that uses the states**: workflows that run on a change of state or set one, role and dimension criteria, segments, identity attributes, transforms, provisioning policies, connector rules; with checks. | xlsx, pdf, docx (Word), interactive html | Experimental |
 | `attribute` | A detailed report on one identity attribute or a list of them (`iscr attribute department endDate`): how each identity profile computes it (source, transforms, plain explanation, transform tree), **everything that uses it** (other mappings, transforms, provisioning policies, role and dimension criteria, segments, correlation, workflows), and **the quality of its values** over the identities: fill rate by profile, distinct values, variants of the same value, placeholders, rare values, duplicates, dates that cannot be read, invalid e-mail addresses, values that are not a lifecycle state. | xlsx, pdf, csv | Experimental |
 | `transforms` | Transform analysis: what is broken (missing or looping transforms), risky (lookup without default, identity attributes read in profile mappings), repeated (duplicates, same logic for other inputs, copies, blocks in several places), unused, too complex or recomputed every night for nothing, following SailPoint's transform guidance, with **optimized JSON drafts** of the changes that give the same result, and an **optimization plan for the whole tenant**: named transforms before and after, transform steps per identity profile. | xlsx, pdf, JSON drafts | Experimental |
 | `migration` | Impact of replacing a source (a new HR system, or any other), even when the new one is not chosen yet: everything that depends on it, with what to do for each object. Identity profiles, identity attributes, transforms and mappings before / after, roles, access profiles, SoD policies, lifecycle states, correlation, provisioning policies, segments, workflows, connector rules and password policies, with draft JSON once the new source is known. | xlsx, pdf, csv, JSON drafts | Beta |
@@ -158,8 +162,9 @@ option.
   deletes nothing without `--apply` and a typed confirmation, saves a backup first, and writes
   every call to an audit file. Give it its own environment and token, the only one with delete
   rights; the token of `iscr` can stay read-only.
-- **Offline where it can be.** `demo`, `mappings --from`, `transforms --from` and `migration --from`
-  use fictional data, exported JSON files or a snapshot, and never connect.
+- **Offline where it can be.** `demo`, `mappings --from`, `lifecycle --from`, `source-doc --from`,
+  `transforms --from` and `migration --from` use fictional data, exported JSON files or a
+  snapshot, and never connect.
 - **Least privilege.** [docs/permissions.md](https://github.com/NDIAYE-baoussou/isc-reporter/blob/main/docs/permissions.md)
   lists the endpoints, scopes and user levels each command needs, so the token can have no more
   than that.
@@ -270,6 +275,52 @@ list. What the token may not read is listed in *Settings*, and the rest of the r
 produced. The connection settings of the sources, where their credentials are kept, are left out
 of the report.
 
+### Source documentation
+
+```bash
+isc-reporter source-doc                                  # every source
+isc-reporter source-doc --source "Active Directory" --source "SAP*"
+isc-reporter source-doc --from config-history/prod       # offline, from a snapshot or exported JSON
+```
+
+The documentation of the sources, rebuilt from the configuration, to keep or hand over. It reads
+only; `--format` chooses the files (`xlsx pdf docx html` by default). Where `sources` says how each
+source is doing, `source-doc` says what each source is for and how the data moves.
+
+- **The source landscape.** One map of the tenant: on the left, the sources that create identities
+  (authoritative) or feed their attributes; in the middle, the identity profiles; on the right, the
+  sources ISC writes to. Each numbered arrow is a flow, explained in a table: *creates the
+  identities; feeds 8: department, email...*, *writes 3 account attributes (CREATE, UPDATE);
+  lifecycle: Enable (active), Disable (inactive)*. The workbook shows it as a matrix (*Source map*):
+  sources in lines, identity profiles in columns.
+- **The data flow of each source.** On its left, the identity attributes ISC writes to it and the
+  sources they come from; on its right, the identity attributes it feeds (and the correlation key)
+  and the sources they are written to next.
+- **For each source**: its identity card (connector, connection, how ISC changes its accounts,
+  features, cluster, owner, schedule, accounts, health); its **account schema**, each attribute
+  with what reads it, what writes it and the correlation; the **identity attributes it feeds**,
+  profile by profile, in plain words; **what ISC writes to it**, each field of its provisioning
+  policies in plain words with the identity attributes it reads and where they come from, and the
+  attribute synchronization; its **correlation**; what each **lifecycle state** does to its
+  accounts (an action on all sources counts for the sources that are not authoritative); its
+  **access profiles**, their entitlements and what grants them.
+- **What depends on it**: identity profiles, transforms, the provisioning policies of other sources
+  that read its accounts, role and dimension criteria and the roles that grant its access, access
+  profiles, SoD policies on its entitlements, lifecycle states, workflows and connector rules that
+  name it, rules it runs, password policies and service desk integrations.
+- **Checks**: those of `sources` (health, aggregation, correlation, delete threshold, create
+  policy), and an attribute used but not in the schema, a correlation or a field on an identity
+  attribute no profile computes, a field that writes back what the source feeds, an authoritative
+  source without identity profile, accounts no lifecycle state disables, and account attributes
+  neither read nor written.
+
+Sheets: *Dashboard*, *Source map*, *Sources*, *Schema*, *Data in*, *Data out*, *Correlation*,
+*Attribute sync*, *Lifecycle*, *Access*, *Used by*, *Flows*, *Checks* and *Settings*. The PDF and
+`source-doc.docx` have the landscape, then a chapter per source with its data flow; in
+`source-doc.html`, click a source on a map to open it, or a box to light up its flows. With
+`--from`, the live status (health, accounts, aggregations, attribute synchronization) is not
+available: the rest of the documentation is the same.
+
 ### Identity attribute mappings
 
 ![Identity attribute mappings](https://raw.githubusercontent.com/NDIAYE-baoussou/isc-reporter/main/docs/images/profiles.png)
@@ -371,6 +422,75 @@ A detailed report on the identity attributes given, in three parts:
 Sheets: *Dashboard*, *Attributes*, *Mappings*, *Used by*, *Quality*, *Values*, *By profile*,
 *Duplicates* and *Settings*. The values come from the search index, which holds every attribute
 that has a value, searchable or not.
+
+### Lifecycle states
+
+```bash
+isc-reporter lifecycle                                  # every identity profile
+isc-reporter lifecycle --profile Employees --profile Contractors
+isc-reporter lifecycle --from config-history/prod       # offline, from a snapshot or exported JSON
+```
+
+The documentation of the lifecycle states of each identity profile, rebuilt from its configuration:
+what moves an identity from one state to another, what each state does, and what else depends on
+the states. It reads only; `--format` chooses the files (`xlsx pdf docx html` by default).
+
+- **The map.** One box per state, placed from left to right by the identity state it gives (none,
+  active, inactive for a short time, for a long time), and one numbered arrow per transition, with
+  its condition. The PDF, the Word document and `lifecycle.html` draw it; the workbook shows it as a
+  matrix (*Lifecycle map*), states in lines (from) and columns (to), each cell holding the transition
+  between them.
+  Values the mapping gives that are not a state of the profile appear in their own boxes, in pink.
+- **How the state is given.** The `cloudLifecycleState` mapping, read as ordered rules: the first
+  whose conditions hold gives the state.
+
+  ```text
+  1. If 30 days have passed since HR System.endDate       -> terminated
+  2. Otherwise, if HR System.endDate is reached           -> inactive
+  3. Otherwise, if HR System.status is 'LEAVE' or 'SABBATICAL' -> gardenLeave
+  4. Otherwise, if HR System.hireDate is reached          -> active
+  5. Otherwise                                            -> prehire
+  ```
+
+  It reads `dateCompare` (with `now` and `dateMath` offsets), `conditional`, `lookup`, `firstValid`,
+  `lower`, `upper` and `trim`, named transforms with their input, the Velocity `#if` / `#elseif` /
+  `#else` of `static` transforms, and a value copied as is (it must equal the technical name of a
+  state). Rules (code) cannot be read: the report says so.
+- **The transitions.** Found by trying every combination of these conditions. *Time*: a date is
+  reached (prehire to active on the hire date), which needs the nightly refresh. *Data*: a value
+  read from the source changes (active to gardenLeave when the status becomes LEAVE). A state
+  entered from every other state under the same condition, as when the state is copied from the
+  source, is drawn once, from *Any other state*. A change of the dates themselves (an end date
+  removed for a rehire), a state set by hand or with the API, and what rules decide are not drawn.
+- **What each state does** when an identity enters it: accounts enabled, disabled or deleted, on
+  which sources, access profiles granted, all access removed, who is notified, and *By source*: one
+  line per source, one column per state.
+- **Where the states are used.** Workflows triggered when the lifecycle state changes, with the
+  states entered or left (also shown on the transitions they run on), workflow steps that set a
+  state (`set-lifecycle-state`, by its id or name) or name one, role and dimension membership
+  criteria (members get or lose the role), segments, identity attributes computed from the state,
+  transforms, provisioning policies that write it to a target system, and connector rules whose code
+  names it. A state is recognised when written as a whole value: between quotes, or after `:` or `=`.
+- **Checks.** A value the mapping gives that is not a state of the profile, or a disabled state;
+  identities left without a state; enabled states the mapping never gives; dates compared with today
+  without `requiresPeriodicRefresh`; leaver states that remove nothing; inactive states that grant
+  access; workflows or criteria on a state no profile has; a workflow on a transition the mapping
+  never makes; sources and access profiles that no longer exist.
+
+Sheets: *Dashboard*, *Lifecycle map*, *States*, *How it is given*, *Transitions*, *Used by*, *By
+source*, *Mappings*, *Checks* and *Settings*. In `lifecycle.html`, click a state to light up its
+transitions and see what it does, where it is used and its checks, or a number for the condition of
+a transition; show only the transitions on a date or on a data change, and save the map as an SVG
+image for a design document. It works in any browser, without internet access.
+
+`lifecycle.docx` is the same documentation as a Word document to edit, complete and hand over: an
+introduction on how to read it, a summary of the profiles, then a chapter per identity profile with
+its map (a vector picture, sharp when zoomed or printed), the transitions, the rules that give the
+state and the transform tree, each state in detail (when it is given, where it comes from and leads
+to, what it does, the workflows on it and what uses it), where the states are used and the points
+to check. The headings feed the table of contents, which Word fills in when it opens the document
+(it asks to update the fields), and the navigation pane. The file is written without Word and
+without any extra library.
 
 ### Transform analysis and optimized drafts
 

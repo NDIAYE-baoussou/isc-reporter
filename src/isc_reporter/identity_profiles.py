@@ -193,14 +193,18 @@ class _Walk:
         if depth > MAX_DEPTH:
             return f"{kind}(…)"
         if kind == "accountAttribute":
-            source = attrs.get("sourceName") or attrs.get("applicationName") or attrs.get("sourceId", "?")
-            attribute = attrs.get("attributeName", "?")
+            source = str(attrs.get("sourceName") or attrs.get("applicationName") or attrs.get("sourceId")
+                         or "?")
+            attribute = str(attrs.get("attributeName") or "?")
             if (source, attribute) not in self.leaves:
                 self.leaves.append((source, attribute))
             return f"{source}.{attribute}"
         if kind == "identityAttribute":
             return f"identity.{attrs.get('name', '?')}"
         if kind == "static":
+            for name, variable in attrs.items():        # the variables of a Velocity template read data too
+                if name != "value" and isinstance(variable, (dict, list)):
+                    self.text(variable, depth + 1)
             return f'"{attrs.get("value", "")}"'
         if kind == "rule":
             return f"rule '{attrs.get('name', '?')}'"

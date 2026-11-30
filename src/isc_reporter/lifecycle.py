@@ -82,9 +82,14 @@ def from_files(profiles: list[dict], paths: list[str]) -> Lifecycle:
 
 
 def states_of(lifecycle: Lifecycle, profile: dict) -> list[dict]:
-    states = lifecycle.states.get(profile.get("id") or profile.get("name", "")) or []
-    return sorted(states, key=lambda s: (s.get("priority") if s.get("priority") is not None else 999,
-                                         str(s.get("name", "")).lower()))
+    states = [s for s in lifecycle.states.get(profile.get("id") or profile.get("name", "")) or []
+              if isinstance(s, dict)]
+
+    def order(state: dict) -> tuple:
+        priority = state.get("priority")
+        return (priority if isinstance(priority, (int, float)) else 999, str(state.get("name", "")).lower())
+
+    return sorted(states, key=order)
 
 
 # -- what a state does --------------------------------------------------------------------------

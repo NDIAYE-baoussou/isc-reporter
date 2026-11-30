@@ -271,6 +271,182 @@ def sample_lifecycle():
                       "hr-self-service": "HR Portal - Self service"})
 
 
+def sample_lifecycle_report():
+    """The demo profiles with a lifecycle worth documenting. Employees: their state follows their hire and
+    end dates and their HR status, in a Velocity template. Contractors: their state is copied from their
+    register. Workflows run on a change of state, or set one; roles, a segment, a transform, a provisioning
+    policy and a connector rule use the states. Mistakes for the checks: a leave state that removes nothing,
+    a state copied as is, a workflow on a state that does not exist and one on a transition the mapping
+    never makes."""
+    from isc_reporter.criteria import Objects
+    from isc_reporter.lifecycle import Lifecycle
+    from isc_reporter.lifecycle_report import LifecycleData
+
+    profiles, transforms = copy.deepcopy(sample_profiles())
+    lifecycle = sample_lifecycle()
+    states = copy.deepcopy(lifecycle.states)
+    for profile, found in states.items():
+        for state in found:
+            state["id"] = f"{profile}-{state['technicalName']}"
+            if state["technicalName"] == "prehire":
+                state.update(enabled=True, identityCount=37, description="Hired, not started yet.")
+            elif state["technicalName"] == "gardenLeave":
+                state.update(name="Garden leave", description="On leave or sabbatical.")
+
+    def account(attribute, source="HR System"):
+        return {"type": "accountAttribute", "attributes": {"sourceName": source, "attributeName": attribute}}
+
+    def reached(attribute, today="now"):
+        date = {"type": "reference", "attributes": {"id": "Date to ISO8601", "input": account(attribute)}}
+        return {"type": "dateCompare", "attributes": {
+            "firstDate": date, "secondDate": today, "operator": "LTE", "positiveCondition": "yes",
+            "negativeCondition": "no"}}
+
+    transforms["Employee lifecycle"] = {"name": "Employee lifecycle", "type": "static", "attributes": {
+        "requiresPeriodicRefresh": True,
+        "longGone": reached("endDate", {"type": "dateMath", "attributes": {"expression": "now-30d"}}),
+        "ended": reached("endDate"), "started": reached("hireDate"), "status": account("status"),
+        "value": "#if($longGone == 'yes')terminated#elseif($ended == 'yes')inactive"
+                 "#elseif($status == 'LEAVE' || $status == 'SABBATICAL')gardenLeave"
+                 "#elseif($started == 'yes')active#{else}prehire#end"}}
+    transforms["AD account status"] = {"name": "AD account status", "type": "lookup", "attributes": {
+        "input": {"type": "identityAttribute", "attributes": {"name": "cloudLifecycleState"}},
+        "table": {"active": "Enabled", "gardenLeave": "Suspended", "default": "Disabled"}}}
+    for mapping in profiles[0]["identityAttributeConfig"]["attributeTransforms"]:
+        if mapping["identityAttributeName"] == "cloudLifecycleState":
+            mapping["transformDefinition"] = {"type": "reference", "attributes": {"id": "Employee lifecycle"}}
+    policies = sample_policies()
+    policies[1]["fields"].append({"name": "extensionAttribute5", "transform": {
+        "type": "reference", "attributes": {"id": "AD account status"}}})
+    objects = sample_criteria()
+
+    def on_change(name, condition, enabled=True, *steps):
+        return {"id": name.lower().replace(" ", "-"), "name": name, "enabled": enabled,
+                "trigger": {"type": "EVENT", "attributes": {
+                    "id": "idn:identity-attributes-changed",
+                    "filter.$": f"$.changes[?(@.attribute == 'cloudLifecycleState' && {condition})]"}},
+                "definition": {"start": steps[0][0] if steps else "End", "steps": dict(steps)}}
+
+    email = ("Send email", {"actionId": "sp:send-email", "type": "action",
+                            "attributes": {"recipientEmailList.$": "$.trigger.identity.manager.email",
+                                           "subject": "Your team member is leaving"}})
+    workflows = [
+        *objects.workflows,
+        on_change("Notify the manager of a leaver", "@.newValue == 'inactive'", True, email),
+        on_change("Rehire review", "@.oldValue == 'terminated' && @.newValue == 'active'", True, email),
+        on_change("Archive the mailbox of retired staff", "@.newValue == 'retired'", False, email),
+        {"id": "suspend", "name": "Suspend on a security incident", "enabled": True,
+         "trigger": {"type": "EXTERNAL", "attributes": {"id": "idn:external-http"}},
+         "definition": {"start": "Set lifecycle state", "steps": {"Set lifecycle state": {
+             "actionId": "sp:http", "type": "action", "attributes": {
+                 "method": "post", "url": "https://example.api.identitynow.com/v2025/identities/"
+                                          "{{$.trigger.identityId}}/set-lifecycle-state",
+                 "jsonRequestBody": {"lifecycleStateId": "Employees-inactive"}}}}}},
+    ]
+    script = ('if ("terminated".equals(identity.getAttribute("cloudLifecycleState"))) {\n'
+              '  plan.add("distinguishedName", "OU=Leavers,DC=example,DC=com");\n}')
+    rules = [*objects.rules, {"id": "ad-before-disable", "name": "AD Before Disable",
+                              "type": "BeforeProvisioning",
+                              "sourceCode": {"version": "1.0", "script": script}}]
+    roles = [*objects.roles, {"id": "alumni", "name": "Alumni portal", "enabled": True, "membership": {
+        "type": "STANDARD", "criteria": {"operation": "EQUALS", "stringValue": "terminated", "key": {
+            "type": "IDENTITY", "property": "attribute.cloudLifecycleState"}}}}]
+    segments = [*objects.segments, {"id": "onboarding", "name": "Onboarding", "active": True,
+                                    "visibilityCriteria": {"expression": {
+                                        "operator": "EQUALS", "attribute": "cloudLifecycleState",
+                                        "value": {"type": "STRING", "value": "prehire"}}}}]
+    found = Objects(roles, segments, workflows=workflows, rules=rules)
+    every = Lifecycle(states, lifecycle.sources, lifecycle.access_profiles)
+    return LifecycleData(profiles, transforms, every, policies, found, origin="demo")
+
+
+def sample_source_doc():
+    """The fictional tenant for the documentation of its sources: the sources with their status, account
+    schemas, provisioning policies and correlation, the identity profiles of the lifecycle demo, and the
+    roles, access profiles, workflows and rules that use the sources. Mistakes for the checks: SAP
+    correlates on and writes an identity attribute no profile computes, Salesforce writes another one and
+    correlates nothing, the contractor register lacks an attribute a mapping reads."""
+    from isc_reporter.criteria import Objects
+    from isc_reporter.source_doc import SourceDocData
+    from isc_reporter.source_status import CORRELATION, POLICIES
+
+    now = datetime(2026, 10, 15, 12, tzinfo=timezone.utc)
+    status = sample_sources(now)
+    people = sample_lifecycle_report()
+    shared = sample_criteria()
+    sources = copy.deepcopy(status.sources)
+    by_name = {source["name"]: source for source in sources}
+
+    def schema(account_id, account_name, *attributes, entitlements=(), groups=()):
+        items = [{"name": a, "type": "STRING"} for a in dict.fromkeys((account_id, account_name,
+                                                                       *attributes))]
+        items += [{"name": e, "type": "STRING", "isMulti": True, "isEntitlement": True} for e in entitlements]
+        found = [{"name": "account", "nativeObjectType": "User", "identityAttribute": account_id,
+                  "displayAttribute": account_name, "attributes": items}]
+        return found + [{"name": group, "nativeObjectType": group, "attributes": []} for group in groups]
+
+    def read(name):
+        return {"type": "identityAttribute", "attributes": {"name": name}}
+
+    def policy(usage, *fields):
+        return {"name": f"{usage.title()} account", "usageType": usage,
+                "fields": [{"name": n, "transform": t} if t else {"name": n} for n, t in fields]}
+
+    schemas = {
+        "Active Directory": schema("sAMAccountName", "distinguishedName", "mail", "department", "displayName",
+                                   "title", "employeeID", "manager", "description", "extensionAttribute5",
+                                   "telephoneNumber", "lastLogon", entitlements=["memberOf"],
+                                   groups=["group"]),
+        "SAP": schema("USERNAME", "USERNAME", "EMAIL", "PERNR", "FIRSTNAME", "LASTNAME", "LOCKED",
+                      entitlements=["ROLES"], groups=["role"]),
+        "Salesforce": schema("Username", "Username", "Email", "Title", "IsActive", entitlements=["ProfileId"],
+                             groups=["profile"]),
+        "Badge System": schema("badgeId", "badgeId", "badgeOwner", "site", "status"),
+        "Legacy Finance": schema("userId", "userId", "userMail", "costCenter"),
+        "HR System": schema("employeeId", "employeeId", "givenName", "surname", "mail", "department",
+                            "managerId", "hireDate", "endDate", "status", "jobCode", "location"),
+        "Contractor Register": schema("login", "login", "email", "status", "endDate", "company"),
+    }
+    policies = {"Active Directory": [{k: v for k, v in p.items() if k != "source"} for p in people.policies]
+                + [policy("DISABLE", ("description", {"type": "static", "attributes": {
+                    "value": "Disabled by ISC"}}))],
+                "SAP": [policy("CREATE", ("USERNAME", read("uid")), ("EMAIL", read("email")),
+                               ("FIRSTNAME", read("firstname")), ("LASTNAME", read("lastname")),
+                               ("PERNR", read("employeeNumber")))],
+                "Salesforce": [policy("UPDATE", ("Title", read("title")))]}
+    correlation = {"Active Directory": [("uid", "employeeID")], "SAP": [("employeeNumber", "PERNR")],
+                   "Badge System": [("email", "badgeOwner")], "Legacy Finance": [("email", "userMail")],
+                   "HR System": [("uid", "employeeId")], "Contractor Register": [("uid", "login")]}
+    for name, source in by_name.items():
+        source["schemas"] = schemas[name]
+        source["provisioningPolicies"] = policies.get(name, [])
+        pairs = correlation.get(name, [])
+        source["correlationConfig"] = {"attributeAssignments": [
+            {"property": identity, "value": account, "operation": "EQ"} for identity, account in pairs]}
+        status.details[name][POLICIES] = source["provisioningPolicies"]
+        status.details[name][CORRELATION] = source["correlationConfig"]
+    by_name["HR System"]["connectorAttributes"] = {"buildMapRule": "HR System Build Map"}
+    sap = {"type": "SOURCE", "id": "SAP", "name": "SAP"}
+    access_profiles = [*shared.access_profiles, {
+        "id": "sap-finance", "name": "SAP - Finance user", "enabled": True, "requestable": True,
+        "source": sap,
+        "entitlements": [{"type": "ENTITLEMENT", "id": "fi-display", "name": "FI_DISPLAY"},
+                         {"type": "ENTITLEMENT", "id": "fi-post", "name": "FI_POST"}], "segments": []}]
+    roles = copy.deepcopy(people.objects.roles)
+    for role in roles:
+        if role["name"] == "Finance Analyst":
+            role["accessProfiles"] = [{"type": "ACCESS_PROFILE", "id": "sap-finance",
+                                       "name": "SAP - Finance user"}]
+    objects = Objects(roles, people.objects.segments, access_profiles=access_profiles,
+                      sod_policies=shared.sod_policies, workflows=people.objects.workflows,
+                      rules=people.objects.rules,
+                      password_policies=shared.password_policies)
+    status.sources = sources
+    return SourceDocData(sources, [s["id"] for s in sources], people.profiles, people.transforms,
+                         people.states,
+                         objects, status, origin="demo")
+
+
 def sample_snapshot():
     """The configuration of the fictional tenant as a snapshot: identity profiles with their lifecycle
     states, transforms, identity attributes, sources with their provisioning policies and account
@@ -885,11 +1061,13 @@ def run(folder: str) -> list[str]:
         externals,
         identity_profiles,
         leavers,
+        lifecycle_report,
         mappings_html,
         report_writers,
         reporting,
         role_impact,
         snapshot,
+        source_doc,
         source_migration,
         source_status,
         sync_impact,
@@ -934,6 +1112,12 @@ def run(folder: str) -> list[str]:
         writer(path, profiles, transforms, origin="demo", policies=sample_policies(),
                states=sample_lifecycle())
         out.append(path)
+    documented = lifecycle_report.analyse(sample_lifecycle_report())
+    base = os.path.join(folder, "lifecycle")
+    out += [lifecycle_report.write_xlsx(base + ".xlsx", documented),
+            lifecycle_report.write_pdf(base + ".pdf", documented),
+            lifecycle_report.write_docx(base + ".docx", documented),
+            lifecycle_report.write_html(base + ".html", documented)]
     states = sample_lifecycle().states
     plan = source_migration.analyse(
         [{**profile, "lifecycleStates": states.get(profile["id"], [])} for profile in profiles],
@@ -976,6 +1160,11 @@ def run(folder: str) -> list[str]:
     base = os.path.join(folder, "sources")
     out += [source_status.write_xlsx(base + ".xlsx", status), source_status.write_pdf(base + ".pdf", status),
             source_status.write_csv(base + ".csv", status)]
+    documented = source_doc.analyse(sample_source_doc())
+    base = os.path.join(folder, "source-doc")
+    out += [writer(base + extension, documented) for extension, writer in (
+        (".xlsx", source_doc.write_xlsx), (".pdf", source_doc.write_pdf), (".docx", source_doc.write_docx),
+        (".html", source_doc.write_html))]
     taken = snapshot.write(sample_snapshot(), os.path.join(folder, "snapshot"), now=now)
     out.append(os.path.join(taken.folder, snapshot.MANIFEST))
     return out

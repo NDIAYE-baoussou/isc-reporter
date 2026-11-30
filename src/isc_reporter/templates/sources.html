@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #f4f6f8; --panel: #ffffff; --ink: #1f2933; --muted: #5f6b76; --line: #dde3e8;
+  --accent: #1e88e5; --hover: #eef4fb; --box: #ffffff; --faint: #f5f7fa; --warn: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12171c; --panel: #1a2128; --ink: #e3e9ee; --muted: #9aa9b5; --line: #2c3640;
+    --accent: #64b5f6; --hover: #22303c; --box: #1f2830; --faint: #1a2128; --warn: #ef9a9a;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+button, input { font: inherit; color: inherit; }
+header.top {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 24px;
+  padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+h1 { margin: 0; font-size: 19px; }
+.sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.legend b { width: 22px; height: 0; border-top: 2px solid; display: inline-block; }
+.legend b.dash { border-top-style: dashed; }
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) 340px; }
+.side, .details { background: var(--panel); overflow: auto; }
+.side { border-right: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.details { border-left: 1px solid var(--line); padding: 16px 18px; }
+#search { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--box); }
+.list { display: flex; flex-direction: column; gap: 2px; }
+.group { margin: 10px 4px 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase;
+         letter-spacing: .03em; }
+.item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: center; text-align: left;
+  width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: 6px; cursor: pointer;
+}
+.item:hover { background: var(--hover); }
+.item.on { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+.item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .note { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+              white-space: nowrap; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--bg); color: var(--muted);
+         white-space: nowrap; }
+.badge.warn { color: var(--warn); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.empty { color: var(--muted); padding: 8px; }
+.stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.stage > * { flex: none; }
+.toolbar {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.crumb { font-weight: 600; min-width: 0; }
+.crumb small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.tools button, .tabs button {
+  border: 1px solid var(--line); background: var(--box); padding: 4px 10px; border-radius: 6px; cursor: pointer;
+}
+.tools button:hover, .tabs button:hover { border-color: var(--accent); }
+.tabs button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.canvas { padding: 14px; overflow-x: auto; background: var(--bg); }
+#map { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.hint { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--muted); }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; }
+.panel { padding: 10px 14px 24px; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+        font-size: 13px; }
+th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted);
+     background: var(--faint); padding: 7px 10px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: pre-line;
+     overflow-wrap: anywhere; }
+tr.pick { cursor: pointer; }
+tr.pick:hover td { background: var(--hover); }
+.sev-Warning { color: var(--warn); font-weight: 600; } .sev-Info { color: var(--muted); }
+.details h2 { margin: 4px 0 4px; font-size: 17px; overflow-wrap: anywhere; }
+.details .tech { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+.field { margin: 0 0 10px; }
+.field dt { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.field dd { margin: 3px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.links a { color: var(--accent); cursor: pointer; text-decoration: none; }
+.links a:hover { text-decoration: underline; }
+@media (max-width: 1150px) {
+  body { height: auto; }
+  .layout { grid-template-columns: 240px minmax(0, 1fr); }
+  .details { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 720px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+@media print {
+  body { height: auto; display: block; background: #fff; }
+  .side, .tools, .tabs, .hint { display: none; }
+  .layout { display: block; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>__TITLE__</h1>
+    <p class="sub" id="subtitle"></p>
+  </div>
+  <div class="legend" id="legend"></div>
+</header>
+<div class="layout">
+  <aside class="side">
+    <input id="search" type="search" placeholder="Search: source, connector..." aria-label="Search">
+    <div class="list" id="list"></div>
+  </aside>
+  <main class="stage">
+    <div class="toolbar">
+      <div class="crumb" id="crumb"></div>
+      <div class="tools">
+        <button id="to-landscape" title="Back to the map of all the sources">Source landscape</button>
+        <button id="download" title="Save this map as an SVG image">Download SVG</button>
+        <button id="print" title="Print">Print</button>
+      </div>
+    </div>
+    <div class="canvas">
+      <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map">
+        <style>
+          .label { font: 600 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+          .line { font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #546e7a; }
+          .corner { font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: #607d8b;
+                    text-anchor: end; }
+          .edge { fill: none; stroke-width: 1.6; }
+          .number circle { fill: #ffffff; stroke-width: 1.4; }
+          .number text { font: 700 10.5px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+          .node { outline: none; }
+          .node.open { cursor: pointer; }
+          .node.open:hover rect.box, .node.open:focus rect.box { stroke: #1e88e5; stroke-width: 2; }
+          .lit .edge { stroke-width: 3; }
+          .dim { opacity: 0.15; }
+        </style>
+        <g id="viewport"></g>
+      </svg>
+    </div>
+    <p class="hint" id="hint"></p>
+    <div class="tabs" id="tabs"></div>
+    <div class="panel" id="panel"></div>
+  </main>
+  <aside class="details" id="details" aria-live="polite"></aside>
+</div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("data").textContent);
+  var NS = "http://www.w3.org/2000/svg";
+  var LANDSCAPE_TABS = [["flows", "Flows"], ["summary", "Sources"], ["checks", "Checks"]];
+  var state = { source: null, tab: "flows", query: "", focus: null };
+  var byId = {};
+  DATA.sources.forEach(function (s) { byId[s.id] = s; });
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, props) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      var value = props[key];
+      if (value == null) return;
+      if (key === "text") node.textContent = value;
+      else if (key === "class") node.className = value;
+      else if (key.slice(0, 2) === "on") node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    });
+    for (var i = 2; i < arguments.length; i++) if (arguments[i] != null) node.append(arguments[i]);
+    return node;
+  }
+  function svgEl(tag, attrs, text) {
+    var node = document.createElementNS(NS, tag);
+    Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function cut(text, size) {
+    text = String(text == null ? "" : text);
+    return text.length > size ? text.slice(0, size - 1) + "…" : text;
+  }
+  function current() { return state.source ? byId[state.source] : null; }
+  function sourceOf(node) {
+    var id = node.id.replace(/^[sd]:/, "");
+    return node.kind === "source" && byId[id] ? id : null;
+  }
+
+  // -- header and list ------------------------------------------------------------------------------------
+
+  function renderHeader() {
+    $("subtitle").textContent = DATA.subtitle + " · " + DATA.sources.length + " source(s) documented";
+  }
+
+  function renderLegend(map) {
+    var legend = $("legend");
+    legend.replaceChildren();
+    map.legend.forEach(function (item) {
+      var mark = item.shape === "box" ? el("i", { style: "background:#" + item.colour }) :
+        el("b", { class: item.shape === "dashed" ? "dash" : "", style: "border-color:#" + item.colour });
+      legend.append(el("span", {}, mark, item.label));
+    });
+  }
+
+  function renderList() {
+    var list = $("list"), query = state.query.trim().toLowerCase();
+    list.replaceChildren();
+    list.append(el("button", { class: "item" + (state.source ? "" : " on"), onclick: function () { open(null); } },
+      el("span", { class: "name", text: "Source landscape" }),
+      el("span", { class: "badge", text: DATA.flows.length + " flows" }),
+      el("span", { class: "note", text: "who creates and feeds identities, where ISC writes" })));
+    DATA.roles.forEach(function (role) {
+      var shown = DATA.sources.filter(function (s) {
+        return s.role === role.role && (!query || (s.name + " " + s.card.map(function (p) { return p[1]; }).join(" "))
+          .toLowerCase().indexOf(query) >= 0);
+      });
+      if (!shown.length) return;
+      list.append(el("div", { class: "group", text: role.label }));
+      shown.forEach(function (s) {
+        list.append(el("button", { class: "item" + (state.source === s.id ? " on" : ""), onclick: function () { open(s.id); } },
+          el("span", { class: "name" }, el("span", { class: "dot", style: "background:#" + s.colour }), s.name),
+          el("span", { class: "badge" + (s.warnings ? " warn" : ""), text: s.warnings ? s.warnings + " warning(s)" :
+            s.tables.used_by.length + (s.tables.used_by.length === 1 ? " use" : " uses") })));
+      });
+    });
+  }
+
+  // -- the map ----------------------------------------------------------------------------------------------
+
+  function renderMap() {
+    var source = current(), map = source ? source.map : DATA.landscape;
+    var svg = $("map"), viewport = $("viewport");
+    viewport.replaceChildren();
+    var w = Math.max(map.width, 10), h = Math.max(map.height, 10);
+    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+    svg.setAttribute("width", w);
+    svg.setAttribute("height", h);
+    renderLegend(map);
+    var lines = svgEl("g"), boxes = svgEl("g"), numbers = svgEl("g");
+    map.edges.forEach(function (edge, index) {
+      var group = svgEl("g", { "data-edge": String(index) });
+      var path = svgEl("path", { class: "edge", d: edge.d, stroke: "#" + edge.colour });
+      if (edge.dashed) path.setAttribute("stroke-dasharray", "5 4");
+      group.append(path, svgEl("polygon", { points: edge.arrow, fill: "#" + edge.colour }));
+      if (edge.when) group.append(svgEl("title", {}, (edge.n ? "#" + edge.n + " " : "") + edge.when));
+      lines.append(group);
+      if (edge.n) {
+        var badge = svgEl("g", { class: "number", "data-edge": String(index) });
+        badge.append(svgEl("circle", { cx: edge.lx, cy: edge.ly, r: 10, stroke: "#" + edge.colour }),
+                     svgEl("text", { x: edge.lx, y: edge.ly, fill: "#" + edge.colour }, String(edge.n)),
+                     svgEl("title", {}, "#" + edge.n + " " + edge.when));
+        numbers.append(badge);
+      }
+    });
+    map.nodes.forEach(function (node) {
+      var target = sourceOf(node), opens = target && target !== state.source;
+      var group = svgEl("g", { class: "node" + (opens ? " open" : ""), "data-node": node.id, tabindex: "0", role: "button",
+                               "aria-label": node.label });
+      var box = svgEl("rect", { class: "box", x: node.x, y: node.y, width: node.w, height: node.h, rx: 7,
+                                fill: "#" + node.fill, stroke: "#" + node.border });
+      if (node.dashed) box.setAttribute("stroke-dasharray", "5 4");
+      group.append(box, svgEl("rect", { x: node.x, y: node.y, width: 6, height: node.h, fill: "#" + node.band }));
+      group.append(svgEl("text", { class: "label", x: node.x + 14, y: node.y + 19, fill: "#" + node.ink },
+                         cut(node.label, node.corner ? 24 : 30)));
+      if (node.corner) group.append(svgEl("text", { class: "corner", x: node.x + node.w - 9, y: node.y + 18 }, node.corner));
+      node.lines.forEach(function (line, i) {
+        if (30 + 13 * i > node.h - 5) return;
+        group.append(svgEl("text", { class: "line", x: node.x + 14, y: node.y + 36 + i * 14 }, cut(line, 36)));
+      });
+      group.append(svgEl("title", {}, [node.label].concat(node.lines).join("\n") + (opens ? "\nClick to open it" : "")));
+      group.addEventListener("click", function () { if (opens) open(target); else focus(node.id); });
+      group.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") { if (opens) open(target); else focus(node.id); }
+      });
+      boxes.append(group);
+    });
+    viewport.append(lines, boxes, numbers);
+    highlight();
+  }
+
+  function focus(id) {
+    state.focus = state.focus === id ? null : id;
+    highlight();
+    renderDetails();
+  }
+
+  function highlight() {
+    var source = current(), map = source ? source.map : DATA.landscape, id = state.focus;
+    var lit = {}, near = {};
+    if (id) {
+      near[id] = true;
+      map.edges.forEach(function (edge, index) {
+        if (edge.from === id || edge.to === id) { lit[index] = true; near[edge.from] = near[edge.to] = true; }
+      });
+    }
+    Array.prototype.forEach.call($("viewport").querySelectorAll("[data-edge]"), function (item) {
+      var index = Number(item.getAttribute("data-edge"));
+      item.classList.toggle("lit", !!lit[index]);
+      item.classList.toggle("dim", !!id && !lit[index]);
+    });
+    Array.prototype.forEach.call($("viewport").querySelectorAll("[data-node]"), function (item) {
+      item.classList.toggle("dim", !!id && !near[item.getAttribute("data-node")]);
+    });
+  }
+
+  // -- tables -----------------------------------------------------------------------------------------------
+
+  function table(rows, onRow) {
+    if (!rows || !rows.length) return el("p", { class: "empty", text: "None." });
+    var columns = Object.keys(rows[0]), head = el("tr"), body = el("tbody");
+    columns.forEach(function (c) { head.append(el("th", { text: c })); });
+    rows.forEach(function (row) {
+      var tr = el("tr", { class: onRow ? "pick" : "", onclick: onRow ? function () { onRow(row); } : null });
+      columns.forEach(function (c) {
+        var value = row[c] == null ? "" : String(row[c]);
+        tr.append(el("td", { class: c === "Severity" ? "sev-" + value : "", text: value }));
+      });
+      body.append(tr);
+    });
+    return el("table", {}, el("thead", {}, head), body);
+  }
+
+  function renderTabs() {
+    var tabs = $("tabs"), source = current();
+    tabs.replaceChildren();
+    var list = source ? DATA.tabs : LANDSCAPE_TABS;
+    if (!list.some(function (t) { return t[0] === state.tab; })) state.tab = list[0][0];
+    list.forEach(function (tab) {
+      var rows = source ? source.tables[tab[0]] : tab[0] === "flows" ? DATA.flows : tab[0] === "summary" ? DATA.summary : DATA.checks;
+      if (source && tab[0] === "sync" && !rows.length) return;
+      tabs.append(el("button", { class: state.tab === tab[0] ? "on" : "", onclick: function () { state.tab = tab[0]; renderTabs(); renderPanel(); } },
+                     tab[1] + " (" + rows.length + ")"));
+    });
+  }
+
+  function renderPanel() {
+    var panel = $("panel"), source = current();
+    panel.replaceChildren();
+    if (source) {
+      panel.append(table(source.tables[state.tab]));
+      return;
+    }
+    if (state.tab === "summary") {
+      panel.append(table(DATA.summary, function (row) {
+        var match = DATA.sources.filter(function (s) { return s.name === row.Source; })[0];
+        if (match) open(match.id);
+      }));
+    } else {
+      panel.append(table(state.tab === "flows" ? DATA.flows : DATA.checks));
+    }
+  }
+
+  // -- details ----------------------------------------------------------------------------------------------
+
+  function field(box, title, value) {
+    if (value == null || value === "") return;
+    box.append(el("dl", { class: "field" }, el("dt", { text: title }), el("dd", {}, value instanceof Node ? value : String(value))));
+  }
+
+  function renderDetails() {
+    var box = $("details"), source = current(), map = source ? source.map : DATA.landscape;
+    box.replaceChildren();
+    if (state.focus) {
+      var node = map.nodes.filter(function (n) { return n.id === state.focus; })[0];
+      if (node) {
+        box.append(el("h2", { text: node.label }), el("p", { class: "tech", text: node.lines.join(" · ") }));
+        var flows = map.edges.filter(function (e) { return e.from === node.id || e.to === node.id; });
+        var label = {};
+        map.nodes.forEach(function (n) { label[n.id] = n.label; });
+        field(box, "Flows", flows.map(function (e) {
+          return (e.n ? "#" + e.n + " " : "") + label[e.from] + " → " + label[e.to] + (e.when ? ": " + e.when : "");
+        }).join("\n") || "None.");
+        var target = sourceOf(node);
+        if (target && target !== state.source) {
+          box.append(el("p", { class: "links" }, el("a", { tabindex: "0", text: "Open the documentation of " + node.label,
+                                                           onclick: function () { open(target); } })));
+        }
+        return;
+      }
+    }
+    if (source) {
+      box.append(el("h2", { text: source.name }), el("p", { class: "tech", text: source.roleLabel }));
+      source.card.slice(1).forEach(function (pair) { field(box, pair[0], pair[1]); });
+      return;
+    }
+    box.append(el("h2", { text: "Source landscape" }),
+               el("p", { text: "On the left, the sources that create identities or feed their attributes; in the " +
+                 "middle, the identity profiles; on the right, the sources ISC writes to. Click a source to open " +
+                 "its documentation, a profile to light up its flows." }));
+    var warnings = DATA.checks.filter(function (c) { return c.Severity === "Warning"; }).length;
+    field(box, "Points to check", warnings + " warning(s), " + (DATA.checks.length - warnings) + " information");
+  }
+
+  // -- actions ----------------------------------------------------------------------------------------------
+
+  function open(id) {
+    state.source = id;
+    state.focus = null;
+    state.tab = "flows";
+    try { history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname); } catch (e) { /* file:// */ }
+    var source = current();
+    $("crumb").replaceChildren(document.createTextNode(source ? source.name : "Source landscape"),
+      el("small", { text: source ? "data flow · " + source.roleLabel : DATA.sources.length + " source(s)" }));
+    $("to-landscape").hidden = !source;
+    $("hint").textContent = source ?
+      "Left: the identity attributes ISC writes to the source and where they come from. Right: the identity " +
+      "attributes it feeds and where they go. Click a box to light up its flows, a source to open it." :
+      "Each numbered arrow is a flow, described in the Flows tab. Click a source to open its documentation.";
+    renderList(); renderMap(); renderTabs(); renderPanel(); renderDetails();
+  }
+
+  function download() {
+    var copy = $("map").cloneNode(true);
+    Array.prototype.forEach.call(copy.querySelectorAll(".dim, .lit"), function (n) { n.classList.remove("dim", "lit"); });
+    var text = new XMLSerializer().serializeToString(copy);
+    var url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+    var name = current() ? current().name : "source landscape";
+    var anchor = el("a", { href: url, download: name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".svg" });
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  $("search").addEventListener("input", function (event) { state.query = event.target.value; renderList(); });
+  $("to-landscape").addEventListener("click", function () { open(null); });
+  $("download").addEventListener("click", download);
+  $("print").addEventListener("click", function () { window.print(); });
+  document.addEventListener("keydown", function (event) { if (event.key === "Escape" && state.focus) focus(state.focus); });
+
+  renderHeader();
+  var start = decodeURIComponent((location.hash || "").slice(1));
+  open(byId[start] ? start : null);
+})();
+</script>
+</body>
+</html>

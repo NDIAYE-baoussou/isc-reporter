@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #f4f6f8; --panel: #ffffff; --ink: #1f2933; --muted: #5f6b76; --line: #dde3e8;
+  --accent: #1e88e5; --hover: #eef4fb; --box: #ffffff; --faint: #f5f7fa; --ghost: #fce4ec;
+  --warn: #c62828; --time: #1e88e5; --data: #455a64; --both: #6a1b9a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12171c; --panel: #1a2128; --ink: #e3e9ee; --muted: #9aa9b5; --line: #2c3640;
+    --accent: #64b5f6; --hover: #22303c; --box: #1f2830; --faint: #1a2128; --ghost: #3d1a2a;
+    --warn: #ef9a9a; --time: #64b5f6; --data: #b0bec5; --both: #ce93d8;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+button, input { font: inherit; color: inherit; }
+header.top {
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px 24px;
+  padding: 14px 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+h1 { margin: 0; font-size: 19px; }
+.sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.legend b { width: 22px; height: 0; border-top: 2px solid; display: inline-block; }
+.legend b.dash { border-top-style: dashed; }
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 250px minmax(0, 1fr) 350px; }
+.side, .details { background: var(--panel); overflow: auto; }
+.side { border-right: 1px solid var(--line); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.details { border-left: 1px solid var(--line); padding: 16px 18px; }
+#search { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--box); }
+.list { display: flex; flex-direction: column; gap: 2px; }
+.group { margin: 10px 4px 4px; font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase;
+         letter-spacing: .03em; }
+.item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; align-items: center; text-align: left;
+  width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: 6px; cursor: pointer;
+}
+.item:hover { background: var(--hover); }
+.item.on { background: var(--hover); box-shadow: inset 3px 0 0 var(--accent); }
+.item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .note { grid-column: 1 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+              white-space: nowrap; }
+.item.state { padding-left: 18px; }
+.item.state .name { font-weight: 500; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: var(--bg); color: var(--muted);
+         white-space: nowrap; }
+.badge.warn { background: var(--ghost); color: var(--warn); }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.empty { color: var(--muted); padding: 8px; }
+.stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: auto; }
+.stage > * { flex: none; }
+.toolbar {
+  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--panel);
+}
+.crumb { font-weight: 600; min-width: 0; }
+.crumb small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.tools button, .details button, .tabs button {
+  border: 1px solid var(--line); background: var(--box); padding: 4px 10px; border-radius: 6px; cursor: pointer;
+}
+.tools button:hover, .details button:hover, .tabs button:hover { border-color: var(--accent); }
+.tools button.on, .tabs button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.canvas { padding: 14px; overflow-x: auto; background: var(--bg); }
+#map { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+.hint { margin: 0; padding: 6px 14px; font-size: 12px; color: var(--muted); }
+.how { margin: 0 14px 4px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line);
+       border-radius: 8px; }
+.how b { font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin-right: 6px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 14px 0; }
+.panel { padding: 10px 14px 24px; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line);
+        border-radius: 8px; overflow: hidden; font-size: 13px; }
+th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted);
+     background: var(--faint); padding: 7px 10px; border-bottom: 1px solid var(--line); }
+td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: pre-line;
+     overflow-wrap: anywhere; }
+tr:last-child td { border-bottom: 0; }
+tr.pick { cursor: pointer; }
+tr.pick:hover td { background: var(--hover); }
+tr.on td { background: var(--hover); }
+td.num { width: 38px; font-weight: 700; color: var(--muted); }
+.never { color: var(--muted); font-style: italic; }
+.chip { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 10px;
+        border: 1px solid currentColor; white-space: nowrap; }
+.c-time { color: var(--time); } .c-data { color: var(--data); } .c-both { color: var(--both); }
+.c-ghost { color: #d81b60; } .sev-Warning { color: var(--warn); } .sev-Info { color: var(--muted); }
+.details h2 { margin: 4px 0 4px; font-size: 17px; overflow-wrap: anywhere; }
+.details .tech { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+.field { margin: 0 0 12px; }
+.field dt { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.field dd { margin: 3px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.field ul { margin: 3px 0 0; padding-left: 18px; }
+.field li { margin-bottom: 3px; }
+.links a { color: var(--accent); cursor: pointer; text-decoration: none; }
+.links a:hover { text-decoration: underline; }
+pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 10px; overflow: auto;
+      font: 12px/1.4 Consolas, "SFMono-Regular", Menlo, monospace; max-height: 320px; white-space: pre; }
+@media (max-width: 1150px) {
+  body { height: auto; }
+  .layout { grid-template-columns: 240px minmax(0, 1fr); }
+  .details { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 720px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+@media print {
+  body { height: auto; display: block; background: #fff; }
+  .side, .details, .tools, .tabs, .hint { display: none; }
+  .layout { display: block; }
+  .panel > section { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>__TITLE__</h1>
+    <p class="sub" id="subtitle"></p>
+  </div>
+  <div class="legend" id="legend"></div>
+</header>
+<div class="layout">
+  <aside class="side">
+    <input id="search" type="search" placeholder="Search: profile, state..." aria-label="Search">
+    <div class="list" id="list"></div>
+  </aside>
+  <main class="stage">
+    <div class="toolbar">
+      <div class="crumb" id="crumb"></div>
+      <div class="tools">
+        <button id="show-all" class="on" title="Show every transition">All transitions</button>
+        <button id="show-time" title="Only the transitions made when a date is reached">On a date</button>
+        <button id="show-data" title="Only the transitions made when source data changes">On a data change</button>
+        <button id="download" title="Save this map as an SVG image">Download SVG</button>
+        <button id="print" title="Print this profile">Print</button>
+      </div>
+    </div>
+    <div class="canvas">
+      <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Lifecycle map">
+        <style>
+          .box { fill: var(--box, #ffffff); stroke: #b0bec5; stroke-width: 1; }
+          .disabled .box { fill: var(--faint, #f5f7fa); stroke-dasharray: 5 4; }
+          .ghost .box { fill: var(--ghost, #fce4ec); stroke: #d81b60; stroke-dasharray: 5 4; }
+          .hub .box { fill: var(--faint, #f5f7fa); }
+          .label { font: 600 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--ink, #1f2933); }
+          .disabled .label { fill: var(--muted, #78909c); }
+          .line { font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--muted, #546e7a); }
+          .corner { font: 11px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; fill: var(--muted, #607d8b);
+                    text-anchor: end; }
+          .edge { fill: none; stroke-width: 1.6; }
+          .edge.ghost { stroke-dasharray: 5 4; }
+          .number circle { fill: var(--box, #ffffff); stroke-width: 1.4; }
+          .number text { font: 700 10.5px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+          .node, .number { cursor: pointer; outline: none; }
+          .node:hover .box, .node:focus .box { stroke: var(--accent, #1e88e5); }
+          .selected .box { stroke: var(--accent, #1e88e5); stroke-width: 2.5; }
+          .lit .edge { stroke-width: 3; }
+          .lit .number circle { stroke-width: 2.4; }
+          .dim { opacity: 0.15; }
+          .gone { display: none; }
+        </style>
+        <g id="viewport"></g>
+      </svg>
+    </div>
+    <p class="hint" id="hint">Each box is a lifecycle state; each numbered arrow a transition, with its condition in the
+      Transitions tab. Click a state or a number for its details.</p>
+    <div class="how" id="how"></div>
+    <div class="tabs" id="tabs"></div>
+    <div class="panel" id="panel"></div>
+  </main>
+  <aside class="details" id="details" aria-live="polite"></aside>
+</div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("data").textContent);
+  var NS = "http://www.w3.org/2000/svg";
+  var COLOURS = { time: "#1e88e5", data: "#455a64", both: "#6a1b9a", ghost: "#d81b60" };
+  var TABS = [["rules", "How the state is given"], ["transitions", "Transitions"], ["states", "What each state does"],
+              ["usages", "Used by"], ["checks", "Checks"]];
+  var state = { profile: 0, query: "", filter: "all", tab: "rules", selected: null };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, props) {
+    var node = document.createElement(tag);
+    Object.keys(props || {}).forEach(function (key) {
+      var value = props[key];
+      if (value == null) return;
+      if (key === "text") node.textContent = value;
+      else if (key === "class") node.className = value;
+      else if (key.slice(0, 2) === "on") node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    });
+    for (var i = 2; i < arguments.length; i++) if (arguments[i] != null) node.append(arguments[i]);
+    return node;
+  }
+  function svgEl(tag, attrs, text) {
+    var node = document.createElementNS(NS, tag);
+    Object.keys(attrs || {}).forEach(function (key) { node.setAttribute(key, attrs[key]); });
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function cut(text, size) {
+    text = String(text == null ? "" : text);
+    return text.length > size ? text.slice(0, size - 1) + "…" : text;
+  }
+  function profile() { return DATA.profiles[state.profile]; }
+  function nodeOf(id) { return profile().map.nodes.filter(function (n) { return n.id === id; })[0]; }
+  function labelOf(id) { var node = nodeOf(id); return node ? node.label : id; }
+
+  // -- header, legend, list ---------------------------------------------------------------------------------
+
+  function renderHeader() {
+    var states = 0, transitions = 0;
+    DATA.profiles.forEach(function (p) { states += Object.keys(p.states).length; transitions += p.transitions.length; });
+    $("subtitle").textContent = DATA.subtitle + " · " + DATA.profiles.length + " identity profile(s), " + states +
+      " lifecycle state(s), " + transitions + " transition(s)";
+    var legend = $("legend");
+    DATA.identityStates.forEach(function (item) {
+      legend.append(el("span", {}, el("i", { style: "background:#" + item.colour }), item.label));
+    });
+    Object.keys(DATA.edgeStyles).forEach(function (key) {
+      var item = DATA.edgeStyles[key];
+      legend.append(el("span", {}, el("b", { class: key === "ghost" ? "dash" : "", style: "border-color:#" + item[1] }),
+                       item[0]));
+    });
+  }
+
+  function warnings(p) {
+    return p.checks.filter(function (c) { return c.severity === "Warning"; }).length;
+  }
+
+  function renderList() {
+    var list = $("list");
+    list.replaceChildren();
+    var query = state.query.trim().toLowerCase();
+    list.append(el("div", { class: "group", text: "Identity profiles" }));
+    DATA.profiles.forEach(function (p, index) {
+      var names = Object.keys(p.states).map(function (k) { return p.states[k]; });
+      var matching = names.filter(function (s) {
+        return !query || (s.name + " " + s.technical).toLowerCase().indexOf(query) >= 0;
+      });
+      if (query && p.name.toLowerCase().indexOf(query) < 0 && !matching.length) return;
+      var count = warnings(p);
+      list.append(el("button", { class: "item" + (index === state.profile ? " on" : ""),
+                                 onclick: function () { openProfile(index); } },
+        el("span", { class: "name", text: p.name }),
+        el("span", { class: "badge" + (count ? " warn" : ""), text: count ? count + " warning(s)" : names.length + " states" }),
+        el("span", { class: "note", text: (p.source ? p.source + " · " : "") + p.transitions.length + " transition(s)" })));
+      if (index !== state.profile) return;
+      (query ? matching : names).forEach(function (s) {
+        var node = nodeOf(s.technical);
+        var on = state.selected && state.selected.kind === "state" && state.selected.id === s.technical;
+        list.append(el("button", { class: "item state" + (on ? " on" : ""), onclick: function () { select("state", s.technical); } },
+          el("span", { class: "name" }, el("span", { class: "dot", style: "background:#" + (node ? node.band : "90a4ae") }),
+             s.name),
+          el("span", { class: "badge", text: s.enabled === "yes" ? (s.identities != null ? Number(s.identities).toLocaleString() : s.technical) : "disabled" })));
+      });
+    });
+    if (list.children.length === 1) list.append(el("p", { class: "empty", text: "Nothing matches." }));
+  }
+
+  // -- the map ----------------------------------------------------------------------------------------------
+
+  function shown(edge) {
+    if (state.filter === "time") return edge.style === "time" || edge.style === "both";
+    if (state.filter === "data") return edge.style !== "time";
+    return true;
+  }
+
+  function renderMap() {
+    var p = profile(), map = p.map, viewport = $("viewport"), svg = $("map");
+    viewport.replaceChildren();
+    svg.setAttribute("viewBox", "0 0 " + Math.max(map.width, 10) + " " + Math.max(map.height, 10));
+    svg.setAttribute("width", Math.max(map.width, 10));
+    svg.setAttribute("height", Math.max(map.height, 10));
+    if (!map.nodes.length) {
+      viewport.append(svgEl("text", { x: 10, y: 24, class: "line" }, "This profile has no lifecycle state."));
+      return;
+    }
+    var lines = svgEl("g"), boxes = svgEl("g"), numbers = svgEl("g");
+    map.edges.forEach(function (edge) {
+      var colour = COLOURS[edge.style];
+      var group = svgEl("g", { "data-edge": String(edge.n), class: "edge-group" + (shown(edge) ? "" : " gone") });
+      group.append(svgEl("path", { class: "edge " + edge.style, d: edge.d, stroke: colour }));
+      group.append(svgEl("polygon", { points: edge.arrow, fill: colour }));
+      group.append(svgEl("title", {}, "#" + edge.n + " " + labelOf(edge.from) + " → " + labelOf(edge.to) + ": " + edge.when));
+      lines.append(group);
+      var badge = svgEl("g", { class: "number" + (shown(edge) ? "" : " gone"), "data-edge": String(edge.n), tabindex: "0",
+                               role: "button", "aria-label": "Transition " + edge.n });
+      badge.append(svgEl("circle", { cx: edge.lx, cy: edge.ly, r: 10, stroke: colour }));
+      badge.append(svgEl("text", { x: edge.lx, y: edge.ly, fill: colour }, String(edge.n)));
+      badge.append(svgEl("title", {}, "#" + edge.n + " " + labelOf(edge.from) + " → " + labelOf(edge.to) + ": " + edge.when));
+      badge.addEventListener("click", function (event) { event.stopPropagation(); select("edge", edge.n); });
+      badge.addEventListener("keydown", function (event) { if (event.key === "Enter") select("edge", edge.n); });
+      numbers.append(badge);
+    });
+    map.nodes.forEach(function (node) {
+      var group = svgEl("g", { class: "node " + node.kind, "data-node": node.id, tabindex: "0", role: "button",
+                               "aria-label": node.label });
+      group.append(svgEl("rect", { class: "box", x: node.x, y: node.y, width: node.w, height: node.h, rx: 7 }));
+      group.append(svgEl("rect", { x: node.x, y: node.y, width: 6, height: node.h, fill: "#" + node.band }));
+      var room = node.corner ? 25 : 34;
+      group.append(svgEl("text", { class: "label", x: node.x + 14, y: node.y + 19 }, cut(node.label, room)));
+      if (node.corner) group.append(svgEl("text", { class: "corner", x: node.x + node.w - 9, y: node.y + 18 }, node.corner));
+      node.lines.slice(0, 3).forEach(function (line, index) {
+        group.append(svgEl("text", { class: "line", x: node.x + 14, y: node.y + 36 + index * 14 }, cut(line, 38)));
+      });
+      group.append(svgEl("title", {}, [node.label].concat(node.lines).join("\n")));
+      if (node.kind !== "hub") {
+        group.addEventListener("click", function (event) { event.stopPropagation(); select("state", node.id); });
+        group.addEventListener("keydown", function (event) { if (event.key === "Enter") select("state", node.id); });
+      }
+      boxes.append(group);
+    });
+    viewport.append(lines, boxes, numbers);
+    highlight();
+  }
+
+  function highlight() {
+    var selected = state.selected, p = profile();
+    var litEdges = {}, litNodes = {};
+    if (selected && selected.kind === "state") {
+      litNodes[selected.id] = true;
+      p.map.edges.forEach(function (e) {
+        if (e.from === selected.id || e.to === selected.id) { litEdges[e.n] = true; litNodes[e.from] = litNodes[e.to] = true; }
+      });
+    } else if (selected && selected.kind === "edge") {
+      p.map.edges.forEach(function (e) {
+        if (e.n === selected.id) { litEdges[e.n] = true; litNodes[e.from] = litNodes[e.to] = true; }
+      });
+    }
+    Array.prototype.forEach.call($("viewport").querySelectorAll("[data-edge]"), function (item) {
+      var n = Number(item.getAttribute("data-edge"));
+      item.classList.toggle("lit", !!litEdges[n]);
+      item.classList.toggle("dim", !!selected && !litEdges[n]);
+    });
+    Array.prototype.forEach.call($("viewport").querySelectorAll("[data-node]"), function (item) {
+      var id = item.getAttribute("data-node");
+      item.classList.toggle("selected", !!selected && selected.kind === "state" && selected.id === id);
+      item.classList.toggle("dim", !!selected && !litNodes[id]);
+    });
+  }
+
+  // -- tables -----------------------------------------------------------------------------------------------
+
+  function table(headers, rows) {
+    var head = el("tr");
+    headers.forEach(function (h) { head.append(el("th", { text: h })); });
+    var body = el("tbody");
+    rows.forEach(function (row) { body.append(row); });
+    return el("table", {}, el("thead", {}, head), body);
+  }
+  function chip(style, text) { return el("span", { class: "chip c-" + style, text: text }); }
+  function driven(text) { return text === "Time" ? "time" : text === "Data" ? "data" : "both"; }
+
+  function renderTabs() {
+    var tabs = $("tabs");
+    tabs.replaceChildren();
+    TABS.forEach(function (tab) {
+      var p = profile();
+      var count = tab[0] === "transitions" ? p.transitions.length : tab[0] === "checks" ? p.checks.length :
+        tab[0] === "usages" ? p.usages.length : null;
+      tabs.append(el("button", { class: state.tab === tab[0] ? "on" : "", onclick: function () { state.tab = tab[0]; renderTabs(); renderPanel(); } },
+                     tab[1] + (count != null ? " (" + count + ")" : "")));
+    });
+  }
+
+  function renderPanel() {
+    var p = profile(), panel = $("panel"), rows;
+    panel.replaceChildren();
+    if (state.tab === "rules") {
+      if (!p.rules.length) { panel.append(el("p", { class: "empty", text: "The profile does not compute the lifecycle state." })); return; }
+      rows = p.rules.map(function (rule) {
+        var never = rule.applies !== "yes";
+        return el("tr", { class: never ? "never" : "" }, el("td", { class: "num", text: rule.n }), el("td", { text: rule.when }),
+          el("td", {}, rule.isState === "yes" ? document.createTextNode(rule.label) : el("span", { class: "c-ghost", text: rule.label })),
+          el("td", { text: never ? rule.applies : rule.note }));
+      });
+      panel.append(table(["#", "When", "Lifecycle state", "Note"], rows));
+    } else if (state.tab === "transitions") {
+      if (!p.transitions.length) { panel.append(el("p", { class: "empty", text: "No transition." })); return; }
+      rows = p.transitions.map(function (t) {
+        var on = state.selected && state.selected.kind === "edge" && state.selected.id === t.n;
+        return el("tr", { class: "pick" + (on ? " on" : ""), onclick: function () { select("edge", t.n); } },
+          el("td", { class: "num", text: t.n }), el("td", { text: t.fromLabel }), el("td", { text: t.toLabel }),
+          el("td", {}, chip(driven(t.driven), t.driven)), el("td", { text: t.when }), el("td", { text: t.workflows.join("\n") }));
+      });
+      panel.append(table(["#", "From", "To", "Driven by", "When", "Workflows run"], rows));
+    } else if (state.tab === "states") {
+      rows = Object.keys(p.states).map(function (key) {
+        var s = p.states[key];
+        return el("tr", { class: "pick", onclick: function () { select("state", key); } },
+          el("td", { text: s.name + "\n" + s.technical }), el("td", { text: s.enabled === "yes" ? s.identityState : "Disabled" }),
+          el("td", { text: s.identities != null ? Number(s.identities).toLocaleString() : "" }),
+          el("td", { text: s.accounts || "—" }), el("td", { text: s.access || "—" }), el("td", { text: s.removeAll }),
+          el("td", { text: s.notified }));
+      });
+      panel.append(table(["Lifecycle state", "Identity state", "Identities", "Accounts", "Access profiles granted",
+                          "Remove all access", "Notified"], rows));
+    } else if (state.tab === "usages") {
+      if (!p.usages.length) { panel.append(el("p", { class: "empty", text: "Nothing else names the lifecycle states of this profile." })); return; }
+      rows = p.usages.map(function (u) {
+        return el("tr", { class: nodeOf(u.state) ? "pick" : "", onclick: function () { if (nodeOf(u.state)) select("state", u.state); } },
+          el("td", { text: u.state }), el("td", { text: u.type }), el("td", { text: u.object + (u.enabled === "no" ? " (disabled)" : "") }),
+          el("td", { text: u.how }), el("td", { text: u.where }));
+      });
+      panel.append(table(["Lifecycle state", "Type", "Object", "How", "Where"], rows));
+    } else {
+      if (!p.checks.length) { panel.append(el("p", { class: "empty", text: "Nothing to check." })); return; }
+      rows = p.checks.map(function (c) {
+        return el("tr", {}, el("td", { class: "sev-" + c.severity, text: c.severity }), el("td", { text: c.where }),
+          el("td", { text: c.check }), el("td", { text: c.details }));
+      });
+      panel.append(table(["Severity", "Where", "Check", "Details"], rows));
+    }
+  }
+
+  // -- details ----------------------------------------------------------------------------------------------
+
+  function field(box, title, value) {
+    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return;
+    var dd = el("dd");
+    if (Array.isArray(value)) {
+      var list = el("ul");
+      value.forEach(function (item) { list.append(el("li", {}, item instanceof Node ? item : document.createTextNode(item))); });
+      dd.append(list);
+    } else if (value instanceof Node) dd.append(value);
+    else dd.textContent = value;
+    box.append(el("dl", { class: "field" }, el("dt", { text: title }), dd));
+  }
+  function link(text, action) {
+    return el("span", { class: "links" }, el("a", { tabindex: "0", text: text, onclick: action,
+                                                    onkeydown: function (event) { if (event.key === "Enter") action(); } }));
+  }
+
+  function renderDetails() {
+    var box = $("details"), p = profile(), selected = state.selected;
+    box.replaceChildren();
+    if (selected && selected.kind === "state" && p.states[selected.id]) {
+      var s = p.states[selected.id];
+      box.append(el("h2", { text: s.name }), el("p", { class: "tech", text: s.technical + " · " +
+        (s.enabled === "yes" ? s.identityState : "disabled") + (s.identities != null ? " · " + Number(s.identities).toLocaleString() + " identities" : "") }));
+      field(box, "Description", s.description);
+      field(box, "Given by the mapping when", s.given);
+      field(box, "Comes from", p.transitions.filter(function (t) { return t.to === selected.id; }).map(function (t) {
+        return link("#" + t.n + " " + t.fromLabel + ": " + t.when, function () { select("edge", t.n); });
+      }));
+      field(box, "Leads to", p.transitions.filter(function (t) { return t.from === selected.id; }).map(function (t) {
+        return link("#" + t.n + " " + t.toLabel + ": " + t.when, function () { select("edge", t.n); });
+      }));
+      field(box, "Accounts when an identity enters it", s.accounts || "No account action.");
+      field(box, "Source by source", s.bySource);
+      field(box, "Access profiles granted", s.access);
+      field(box, "Removes all access", s.removeAll);
+      field(box, "Notified", s.notified);
+      field(box, "Used by", p.usages.filter(function (u) { return u.state === selected.id; }).map(function (u) {
+        return u.type + " " + u.object + ": " + u.how;
+      }));
+      field(box, "Points to check", p.checks.filter(function (c) { return c.where === "state " + selected.id; }).map(function (c) {
+        return el("span", { class: "sev-" + c.severity, text: c.check + ": " + c.details });
+      }));
+      return;
+    }
+    if (selected && selected.kind === "edge") {
+      var t = p.transitions.filter(function (x) { return x.n === selected.id; })[0];
+      if (t) {
+        box.append(el("h2", { text: "#" + t.n + "  " + t.fromLabel + " → " + t.toLabel }),
+                   el("p", { class: "tech" }, chip(driven(t.driven), t.driven)));
+        field(box, "When", t.when);
+        field(box, "Workflows run", t.workflows);
+        var target = p.states[t.to];
+        if (target) field(box, "The mapping gives " + target.name + " when", target.given);
+        var buttons = el("div");
+        if (p.states[t.from]) buttons.append(el("button", { text: "From: " + t.fromLabel, onclick: function () { select("state", t.from); } }));
+        if (target) buttons.append(el("button", { text: "To: " + t.toLabel, onclick: function () { select("state", t.to); } }));
+        box.append(buttons);
+        return;
+      }
+    }
+    box.append(el("h2", { text: p.name }), el("p", { class: "tech", text: (p.source ? "Authoritative source " + p.source : "") +
+      (p.identities != null ? " · " + Number(p.identities).toLocaleString() + " identities" : "") }));
+    field(box, "How the lifecycle state is given", p.mapping.explanation);
+    if (p.mapping.refresh === false && p.mapping.definition) field(box, "Periodic refresh", "Not set (requiresPeriodicRefresh).");
+    field(box, "Transforms used", p.mapping.transforms);
+    field(box, "Note", p.mapping.note);
+    var count = warnings(p);
+    field(box, "Points to check", count ? count + " warning(s), " + (p.checks.length - count) + " information" :
+          p.checks.length ? p.checks.length + " information" : "None.");
+    if (p.mapping.tree) field(box, "Transform tree", el("pre", { text: p.mapping.tree }));
+    if (p.mapping.definition) field(box, "Definition", el("pre", { text: p.mapping.definition }));
+  }
+
+  // -- actions ----------------------------------------------------------------------------------------------
+
+  function updateCrumb() {
+    var p = profile();
+    $("crumb").replaceChildren(document.createTextNode(p.name),
+      el("small", { text: Object.keys(p.states).length + " state(s) · " + p.transitions.length + " transition(s)" }));
+    $("how").replaceChildren(el("b", { text: "How it is given" }), document.createTextNode(p.mapping.explanation +
+      (p.mapping.note ? " " + p.mapping.note : "")));
+  }
+
+  function openProfile(index) {
+    state.profile = index;
+    state.selected = null;
+    try { history.replaceState(null, "", "#p=" + index); } catch (e) { /* file:// */ }
+    updateCrumb();
+    renderList(); renderMap(); renderTabs(); renderPanel(); renderDetails();
+  }
+
+  function select(kind, id) {
+    var same = state.selected && state.selected.kind === kind && state.selected.id === id;
+    state.selected = same ? null : { kind: kind, id: id };
+    if (kind === "edge" && !same) { state.tab = "transitions"; renderTabs(); }
+    highlight(); renderList(); renderPanel(); renderDetails();
+  }
+
+  function setFilter(filter) {
+    state.filter = filter;
+    ["all", "time", "data"].forEach(function (id) { $("show-" + id).classList.toggle("on", id === filter); });
+    renderMap();
+  }
+
+  function download() {
+    var copy = $("map").cloneNode(true);
+    Array.prototype.forEach.call(copy.querySelectorAll(".dim, .lit, .selected"), function (node) {
+      node.classList.remove("dim", "lit", "selected");
+    });
+    Array.prototype.forEach.call(copy.querySelectorAll(".gone"), function (node) { node.remove(); });
+    var text = new XMLSerializer().serializeToString(copy);
+    var url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
+    var anchor = el("a", { href: url, download: profile().name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-lifecycle.svg" });
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+
+  $("search").addEventListener("input", function (event) { state.query = event.target.value; renderList(); });
+  $("show-all").addEventListener("click", function () { setFilter("all"); });
+  $("show-time").addEventListener("click", function () { setFilter("time"); });
+  $("show-data").addEventListener("click", function () { setFilter("data"); });
+  $("download").addEventListener("click", download);
+  $("print").addEventListener("click", function () { window.print(); });
+  $("map").addEventListener("click", function () { if (state.selected) select(state.selected.kind, state.selected.id); });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && state.selected) select(state.selected.kind, state.selected.id);
+  });
+
+  renderHeader();
+  if (!DATA.profiles.length) {
+    $("details").append(el("p", { class: "empty", text: "No identity profile." }));
+    return;
+  }
+  var start = /^#p=(\d+)$/.exec(location.hash);
+  openProfile(start && Number(start[1]) < DATA.profiles.length ? Number(start[1]) : 0);
+})();
+</script>
+</body>
+</html>

@@ -30,6 +30,10 @@ next to the `:read` one shown here.
 | `sources --quick` | `ORG_ADMIN` (also `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, without the clusters and service desk integrations) | `idn:sources:read`, `idn:remote-client:read`, `idn:service-desk-integration:read` |
 | `mappings` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:provisioning-policy:read`, `idn:identity-profile-lifecycle-state:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
 | `mappings --from` | no tenant access (reads exported JSON) | none |
+| `lifecycle` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:provisioning-policy:read`, `idn:role-unchecked:read`, `idn:segment:read`, `sp:workflow:read`, `idn:rule-management-connector:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
+| `lifecycle --from` | no tenant access (reads exported JSON or a snapshot) | none |
+| `source-doc` | `ORG_ADMIN` | the scopes of `sources`, and `idn:source-schema:read`, `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:role-unchecked:read`, `idn:segment:read`, `idn:access-profile:read`, `idn:sod-policy:read`, `sp:workflow:read`, `idn:rule-management-connector:read`, `idn:password-policy:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
+| `source-doc --from` | no tenant access (reads exported JSON or a snapshot) | none |
 | `transforms` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:transform:read`, `idn:sources:read`, `idn:provisioning-policy:read` |
 | `transforms --from` | no tenant access (reads exported JSON) | none |
 | `migration` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:source-schema:read`, `idn:provisioning-policy:read`, `idn:role-unchecked:read`, `idn:access-profile:read`, `idn:segment:read`, `idn:rule-management-connector:read`, `sp:workflow:read`, `idn:sod-policy:read`, `idn:password-policy:read`, `sp:search:read` |
@@ -75,6 +79,17 @@ call refused with HTTP 401 or 403 is not tried again for the next sources.
 **Non-employee records in `externals`.** Without `idn:nelm:read`, the non-employee sources and
 records cannot be read: the report says so, the accounts are still analysed with the account
 attribute `endDate` (or `--account-attribute`), and none of a non-employee source is to delete.
+
+**Objects in `source-doc`.** The documented sources are read as in `sources` (about seven calls each),
+with their schema; the provisioning policies of the other sources are read too, for what they read
+from the documented ones. Identity profiles, lifecycle states, roles, segments, access profiles, SoD
+policies, workflows, connector rules and password policies are read type by type. What cannot be read
+is listed in the *Settings* and *Checks* sheets, and the rest of the documentation is still produced.
+
+**Objects in `lifecycle`.** Lifecycle states are read profile by profile, and provisioning policies
+source by source; roles, segments, workflows and connector rules are read type by type. What cannot be
+read is listed in the *Settings* and *Checks* sheets, its uses of the states are missing from *Used
+by*, and the rest of the report is still produced. Account correlation is not read.
 
 **Objects in `attribute`.** Roles, segments, the correlation of each source and workflows are read type by type: a
 type that cannot be read is listed in the *Settings* sheet, and its uses are missing from *Used by*.

@@ -49,11 +49,23 @@ class Table:
 
 @dataclass
 class Section:
-    """One PDF table: a subset of a table's columns."""
+    """One PDF table: a subset of a table's columns. A *figure*, called with the width and the height
+    available, returns a reportlab drawing shown above the table (no table without *columns*); *note* is
+    a line of text between them."""
 
     title: str
     rows: list[dict]
     columns: list[str]
+    figure: Callable[[float, float], object] | None = None
+    note: str = ""
+
+
+@dataclass
+class Sheet:
+    """A sheet the report draws itself, right after the Dashboard: ``write(book, sheet)``."""
+
+    name: str
+    write: Callable[[object, object], None]
 
 
 @dataclass
@@ -68,6 +80,7 @@ class Dashboard:
     colours: dict = field(default_factory=dict)        # fixed colour per chart category
     wide_pdf: set = field(default_factory=set)         # PDF columns sharing the free width
     alert: Callable[[dict], bool] | None = None        # PDF rows shown in red
+    sheets: list[Sheet] = field(default_factory=list)  # drawn by the report, after the Dashboard sheet
 
     @property
     def percent(self) -> set:
@@ -98,6 +111,8 @@ def write_xlsx(dashboard: Dashboard, path: str) -> str:
                                       "strings_to_numbers": False})
     fmt = _formats(book)
     sheet = book.add_worksheet("Dashboard")
+    for custom in dashboard.sheets:
+        custom.write(book, book.add_worksheet(custom.name[:31]))
     names: set[str] = set()
     for table in dashboard.tables:
         _table(book, book.add_worksheet(table.name[:31]), table, fmt, _table_name(table.name, names))
@@ -330,7 +345,15 @@ def write_pdf(dashboard: Dashboard, path: str, max_rows: int = 500) -> str:
     percent = dashboard.percent
     for section in dashboard.sections:
         rows, columns = section.rows, section.columns
-        story += [Spacer(1, 6), CondPageBreak(60 * mm), Paragraph(escape(section.title), h2)]
+        figure = section.figure(usable, page[1] - margin - 14 * mm - 70) if section.figure else None
+        room = figure.height + 40 if figure is not None else 60 * mm
+        story += [Spacer(1, 6), CondPageBreak(room), Paragraph(escape(section.title), h2)]
+        if figure is not None:
+            story += [figure, Spacer(1, 6)]
+        if section.note:
+            story.append(Paragraph(escape(section.note), grey))
+        if not columns:
+            continue
         if not rows:
             story.append(Paragraph("None.", grey))
             continue

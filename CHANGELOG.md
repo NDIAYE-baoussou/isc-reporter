@@ -5,6 +5,51 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `lifecycle`: the documentation of the lifecycle states of each identity profile, rebuilt from its
+  configuration, in a workbook, a PDF, a Word document and an interactive page that works
+  offline.
+  - **A map of the states** with a numbered arrow for each transition and its condition
+    (*HR.endDate is reached*, *30 days have passed since HR.endDate*, *HR.status becomes 'LEAVE'*),
+    drawn in the PDF and the page, and as a from/to matrix in the workbook. Transitions on a date
+    and on a change of source data are told apart.
+  - **How the state is given**: the `cloudLifecycleState` mapping as ordered rules. It reads
+    `dateCompare` with `now` and `dateMath` offsets, `conditional`, `lookup`, `firstValid`, case
+    changes, named transforms with their input, Velocity `#if` / `#elseif` / `#else`, and values
+    copied as is.
+  - **What each state does**, and **what uses the states**: workflows triggered when the state
+    changes (with the states entered or left) or that set one, role and dimension criteria,
+    segments, identity attributes, transforms, provisioning policies and connector rules.
+  - **Checks**: values that are not states, disabled states the mapping gives, identities left
+    without a state, states the mapping never gives, dates compared with today without
+    `requiresPeriodicRefresh`, workflows or criteria on a state that does not exist, a workflow on a
+    transition the mapping never makes.
+  - **A Word document** (`--format docx`, one of the defaults) to edit and hand over: a chapter per
+    identity profile with its map as a vector picture (EMF), the transitions, the rules, each state
+    in detail, what uses the states and the points to check, with a table of contents. It is
+    written without Word or any extra library. The PDF map now has its legend too.
+  - `--from` reads exported JSON or a snapshot, offline. The demo includes the report.
+- `source-doc`: the documentation of the sources, rebuilt from the configuration, in a workbook, a
+  PDF, a Word document and an interactive page that works offline.
+  - **A map of the source landscape**: the sources that create identities or feed their
+    attributes, the identity profiles, the sources ISC writes to, with a numbered arrow for each
+    flow; and **the data flow of each source**: where what ISC writes to it comes from, where what
+    it feeds goes.
+  - For each source: its identity card, its account schema with what reads and writes each
+    attribute, the identity attributes it feeds, each field of its provisioning policies in plain
+    words with where its value comes from, attribute synchronization, correlation, lifecycle
+    actions on its accounts, access profiles and what grants them, and **everything that depends
+    on it** (profiles, transforms, other sources' policies, roles, SoD policies, lifecycle states,
+    workflows, connector rules, password policies).
+  - Checks: those of `sources`, and attributes used but not in the schema, correlation or fields
+    on an identity attribute no profile computes, a field that writes back what the source feeds,
+    accounts no lifecycle state disables. `--source` chooses the sources; `--from` reads a
+    snapshot (exported files without identity profiles skip the checks that need them). The demo
+    includes the report.
+- The maps of `lifecycle` and `source-doc` share one drawing engine. Two arrows between the same
+  boxes now run side by side, and the numbers of the arrows no longer overlap.
+- `mappings` and `transforms` now see the account attributes read by the variables of a Velocity
+  (`static`) transform. Exports with a mapping or a role criterion of an unexpected shape no longer
+  stop the reports.
 - Tested on Python 3.10 to 3.15. Every week, even without a change, the tests run with the
   latest release of every dependency, and `pip-audit` checks them for known vulnerabilities.
 

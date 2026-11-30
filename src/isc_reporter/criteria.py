@@ -47,9 +47,9 @@ class Objects:
 # -- reading ----------------------------------------------------------------------------------
 
 
-def fetch(isc) -> Objects:
-    """Roles (with the dimensions of dynamic roles), segments and sources (with their account
-    correlation) from the tenant. A type that cannot be read is noted, and the analysis goes on."""
+def fetch(isc, sources: bool = True) -> Objects:
+    """Roles (with the dimensions of dynamic roles), segments and, with *sources*, sources (with their
+    account correlation) from the tenant. A type that cannot be read is noted, and the analysis goes on."""
     from isc_reporter.api import call_or_none, error_message, list_all, model_json
 
     objects = Objects()
@@ -72,13 +72,17 @@ def fetch(isc) -> Objects:
         objects.segments = [model_json(s) for s in list_all(isc.segments.list_segments_v1)]
     except Exception as exc:
         objects.notes.append(f"Segments not read ({error_message(exc)}).")
+    if not sources:
+        counts = ["not" if found is None else str(len(found)) for found in (objects.roles, objects.segments)]
+        log.info("Criteria: %s role(s), %s segment(s) read", *counts)
+        return objects
     try:
-        sources = [model_json(s) for s in list_all(isc.sources.list_sources_v1)]
+        listed = [model_json(s) for s in list_all(isc.sources.list_sources_v1)]
     except Exception as exc:
         objects.notes.append(f"Sources not read ({error_message(exc)}): correlation not analysed.")
     else:
         unread = []
-        for source in sources:
+        for source in listed:
             try:
                 config = call_or_none(isc.sources.get_correlation_config_v1, id=source.get("id", ""))
             except Exception:
@@ -89,7 +93,7 @@ def fetch(isc) -> Objects:
         if unread:
             objects.notes.append(f"Account correlation not read for {len(unread)} source(s): "
                                  f"{', '.join(unread[:10])}{' ...' if len(unread) > 10 else ''}.")
-        objects.sources = sources
+        objects.sources = listed
     counts = ["not" if found is None else str(len(found))
               for found in (objects.roles, objects.segments, objects.sources)]
     log.info("Criteria: %s role(s), %s segment(s), %s source(s) read", *counts)
@@ -320,15 +324,15 @@ def leaves(node):
     """The leaf criteria (one attribute, one operation, one value) of a role or dimension."""
     if not isinstance(node, dict):
         return
-    if node.get("children"):
+    if isinstance(node.get("children"), list) and node["children"]:
         for child in node["children"]:
             yield from leaves(child)
-    elif node.get("key"):
+    elif isinstance(node.get("key"), dict):
         yield node
 
 
 def _leaf_text(leaf: dict, names: dict[str, str]) -> str:
-    key = leaf.get("key") or {}
+    key = leaf.get("key") if isinstance(leaf.get("key"), dict) else {}
     key_type = str(key.get("type", "")).upper()
     if key_type in ("ACCOUNT", "ENTITLEMENT"):
         source = names.get(key.get("sourceId") or "", key.get("sourceId") or "?")
@@ -342,12 +346,12 @@ def criteria_text(node, names: dict[str, str], depth: int = 0) -> str:
     """Readable form of role or dimension criteria, e.g. ``identity.department EQUALS "Finance"``."""
     if not isinstance(node, dict):
         return ""
-    if node.get("children"):
+    if isinstance(node.get("children"), list) and node["children"]:
         operation = str(node.get("operation") or "AND").upper()
         parts = [part for part in (criteria_text(c, names, depth + 1) for c in node["children"]) if part]
         joined = f" {operation} ".join(parts)
         return f"({joined})" if depth and len(parts) > 1 else joined
-    return _leaf_text(node, names) if node.get("key") else ""
+    return _leaf_text(node, names) if isinstance(node.get("key"), dict) else ""
 
 
 def _segment_leaves(expression):

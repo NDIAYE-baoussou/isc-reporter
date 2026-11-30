@@ -462,6 +462,69 @@ def _attribute(args) -> int:
     return 0
 
 
+def _lifecycle(args) -> int:
+    from isc_reporter import lifecycle_report as report
+
+    if args.source:
+        data = report.load_files(args.source, args.profile)
+        log.info("Read %d profile(s) and %d transform(s) from files", len(data.profiles),
+                 len(data.transforms))
+    else:
+        data = report.fetch(_connect(args), args.profile)
+    if not data.profiles:
+        raise UsageError("no identity profile to document")
+    for note in data.notes:
+        log.warning("%s", note)
+    result = report.analyse(data)
+    base = _base(args, "lifecycle")
+    for fmt in dict.fromkeys(args.format):
+        path = base + "." + fmt
+        if fmt == "xlsx":
+            report.write_xlsx(path, result, args.title or "")
+        elif fmt == "pdf":
+            report.write_pdf(path, result, args.title or "", args.pdf_max_rows)
+        elif fmt == "docx":
+            report.write_docx(path, result, args.title or "")
+        else:
+            report.write_html(path, result, args.title or "")
+        log.info("%s: %s", "Word" if fmt == "docx" else fmt.upper(), path)
+    for doc in result.docs:
+        log.info("%s: %d lifecycle state(s), %d transition(s)%s", doc.name, len(doc.states),
+                 len(doc.transitions), "" if doc.mapping else " (cloudLifecycleState not mapped)")
+    warnings = sum(1 for check in result.checks if check["Severity"] == "Warning")
+    log.info("%d use(s) of the lifecycle states elsewhere; %d warning(s)", len(result.usages), warnings)
+    return 0
+
+
+def _source_doc(args) -> int:
+    from isc_reporter import source_doc as report
+
+    if args.paths:
+        data = report.load_files(args.paths, args.source)
+    else:
+        data = report.fetch(_connect(args), args.source)
+    for note in data.notes:
+        log.warning("%s", note)
+    result = report.analyse(data)
+    base = _base(args, "source-doc")
+    writers = {"xlsx": report.write_xlsx, "docx": report.write_docx, "html": report.write_html}
+    for fmt in dict.fromkeys(args.format):
+        path = base + "." + fmt
+        if fmt == "pdf":
+            report.write_pdf(path, result, args.title or "", args.pdf_max_rows)
+        else:
+            writers[fmt](path, result, args.title or "")
+        log.info("%s: %s", "Word" if fmt == "docx" else fmt.upper(), path)
+    for doc in result.docs:
+        log.info("%s (%s): feeds %d identity attribute(s), %d account attribute(s) written by ISC, %d "
+                 "object(s) depend on it", doc.name, report.ROLES[doc.role][1].lower(), len(doc.inbound),
+                 len({row["Account attribute"] for row in doc.outbound}), len(doc.used_by))
+    warnings = sum(1 for check in result.checks if check["Severity"] == "Warning")
+    log.info("%d source(s) documented, %d flow(s) on the landscape; %d warning(s)", len(result.docs),
+             len(result.flows), warnings)
+    return 0
+
+
 def _role_impact(args) -> int:
     from isc_reporter import role_impact
 
@@ -600,10 +663,10 @@ def build_parser() -> argparse.ArgumentParser:
         prog="isc-reporter",
         description="Reports and change-impact analysis for SailPoint Identity Security Cloud: search, "
                     "certification campaigns, identity attribute history, source status and capabilities, "
-                    "identity attribute mappings and "
-                    "transform dependencies, transform analysis with optimized drafts, leavers who still "
-                    "have access, externals who left, source migrations, attribute sync forecasts, role "
-                    "enablement impact and configuration snapshots. Read-only: deleting is the separate "
+                    "source documentation with data flow maps, identity attribute mappings and transform "
+                    "dependencies, lifecycle state maps, transform analysis with optimized drafts, leavers "
+                    "who still have access, externals who left, source migrations, attribute sync forecasts, "
+                    "role enablement impact and configuration snapshots. Read-only: deleting is the separate "
                     "iscr-clean command.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -811,6 +874,37 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", help="report title")
     p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
     formats(p)
+    output(p)
+
+    p = command("lifecycle", _lifecycle,
+                "Documentation of the lifecycle states of each identity profile: a map of the states with "
+                "the condition of each transition, how the cloudLifecycleState mapping gives them, what "
+                "each state provisions, and what uses them (workflows, roles, segments, transforms, "
+                "provisioning policies, connector rules), with checks, as a workbook, a PDF, a Word document "
+                "and an interactive page. Changes nothing.",
+                aliases=["lifecycle-states"])
+    p.add_argument("--from", dest="source", nargs="+", metavar="PATH",
+                   help="exported JSON files or folders (a snapshot) instead of the tenant")
+    p.add_argument("--profile", action="append", metavar="NAME", help="only this profile (repeatable)")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
+    formats(p, ("xlsx", "pdf", "docx", "html"), default=("xlsx", "pdf", "docx", "html"))
+    output(p)
+
+    p = command("source-doc", _source_doc,
+                "Documentation of the sources: what each one is and how it is connected, its account schema, "
+                "the identity attributes it feeds, what ISC writes to it, correlation, lifecycle actions, "
+                "access, and everything that depends on it, with a map of all the sources and the data flow "
+                "of each one, as a workbook, a PDF, a Word document and an interactive page. Changes "
+                "nothing.",
+                aliases=["source-docs"])
+    p.add_argument("--source", action="append", metavar="NAME",
+                   help="only the sources with this name, * and ? as wildcards (repeatable; default: all)")
+    p.add_argument("--from", dest="paths", nargs="+", metavar="PATH",
+                   help="exported JSON files or folders (a snapshot) instead of the tenant")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
+    formats(p, ("xlsx", "pdf", "docx", "html"), default=("xlsx", "pdf", "docx", "html"))
     output(p)
 
     p = command("role-impact", _role_impact, "Impact of enabling a role: the identities its membership "

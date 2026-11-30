@@ -139,10 +139,12 @@ class _Reader:
         return notes
 
 
-def fetch(isc, patterns: list[str] | None = None, quick: bool = False, stale_days: int = 7) -> SourceData:
+def fetch(isc, patterns: list[str] | None = None, quick: bool = False, stale_days: int = 7,
+          listed: list[dict] | None = None) -> SourceData:
     """The sources (those matching *patterns*, by default all), the clusters and the service desk
-    integrations, then, unless *quick*, what is read source by source."""
-    found = list_json(isc.sources.list_sources_v1_without_preload_content)
+    integrations, then, unless *quick*, what is read source by source. *listed*: the sources, when they
+    were read already."""
+    found = listed if listed is not None else list_json(isc.sources.list_sources_v1_without_preload_content)
     sources, unmatched = select(found, patterns)
     data = SourceData(sources, quick=quick, stale_days=stale_days, patterns=list(patterns or []),
                       unmatched=unmatched, origin=isc.base_url)

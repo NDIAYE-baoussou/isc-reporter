@@ -16,6 +16,8 @@ def test_demo_writes_every_report(tmp_path):
             "source-migration/attribute-mapping.csv"} <= written
     assert {"sync-impact.xlsx", "sync-impact.pdf", "sync-impact.csv"} <= written
     assert "mappings.html" in written
+    assert {"lifecycle.xlsx", "lifecycle.pdf", "lifecycle.docx", "lifecycle.html"} <= written
+    assert {"source-doc.xlsx", "source-doc.pdf", "source-doc.docx", "source-doc.html"} <= written
     assert {"transform-analysis/transform-analysis.xlsx",
             "transform-analysis/optimized/changes.csv"} <= written
     assert {"leavers.xlsx", "leavers.pdf", "leavers.csv"} <= written
@@ -78,6 +80,23 @@ def test_demo_attribute_report_finds_each_kind_of_problem():
             ("employeeNumber", "Duplicates"),
             ("email", "Invalid e-mail addresses"), ("cloudLifecycleState", "Not a lifecycle state")} <= found
     assert {row["Type"] for row in result.usages if row["Attribute"] == "department"} >= {"Role", "Segment"}
+
+
+def test_demo_lifecycle_shows_transitions_uses_and_mistakes():
+    from isc_reporter import demo, lifecycle_report
+
+    result = lifecycle_report.analyse(demo.sample_lifecycle_report())
+    employees, contractors = result.docs
+    flow = {(t.source, t.target): t.driven_by for t in employees.transitions}
+    timed = [flow[("prehire", "active")], flow[("active", "inactive")], flow[("inactive", "terminated")]]
+    assert timed == ["Time"] * 3
+    assert flow[("active", "gardenLeave")] == "Data"
+    assert {t.source for t in contractors.transitions} == {"*"}                       # copied as is
+    assert {u["Type"] for u in result.usages} == set(lifecycle_report.USAGE_ORDER) - {
+        lifecycle_report.STEP, lifecycle_report.DIMENSION, lifecycle_report.MAPPING}
+    assert {c["Check"] for c in result.checks} >= {
+        "Leaver state that removes nothing", "Unknown lifecycle state",
+        "Lifecycle state copied from the source", "Workflow on a transition the mapping does not make"}
 
 
 def test_demo_role_impact_shows_every_outcome():
