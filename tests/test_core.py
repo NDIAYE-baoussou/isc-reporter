@@ -1,6 +1,8 @@
 """Credentials, retries and search paging."""
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -116,3 +118,10 @@ def test_python_dash_m_runs_the_command_line(module, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_:
         runpy.run_module(module, run_name="__main__")
     assert exit_.value.code == 0 and __version__ in capsys.readouterr().out
+
+
+def test_the_package_summary_fits_pypi():
+    """PyPI refuses a release whose summary is longer than 512 characters (0.8.0 was refused)."""
+    text = (Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8")
+    summary = re.search(r'^description = "(.*)"$', text, re.M).group(1)
+    assert 0 < len(summary) <= 512
