@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
 - `lifecycle`: the documentation of the lifecycle states of each identity profile, rebuilt from its
   configuration, in a workbook, a PDF, a Word document and an interactive page that works
   offline.
