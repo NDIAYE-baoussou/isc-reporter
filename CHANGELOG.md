@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-11-30
+
 - `lifecycle` no longer seems blocked on a `cloudLifecycleState` mapping with a long `#if` /
   `#elseif` chain whose conditions combine several tests: what follows each condition was repeated
   for each way it can be false, so the rules grew exponentially (12 branches of 3 tests: 797,161
