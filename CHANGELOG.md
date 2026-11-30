@@ -5,6 +5,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-30
+
+- Publishes the changes of 0.8.0, which PyPI refused: the package summary was longer than its
+  limit of 512 characters. A test now checks it.
+
 ## [0.8.0] - 2026-11-30
 
 - `lifecycle`: the documentation of the lifecycle states of each identity profile, rebuilt from its
