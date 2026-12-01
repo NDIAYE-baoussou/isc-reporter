@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-01
+
 - `lifecycle` stopped while writing its PDF (`LayoutError: ... too large on page`) when a role's
   criteria were long, such as hundreds of conditions: a row of a PDF table cannot run over two pages.
   A cell of any PDF table that would not fit is now cut at half a page, at the end of a word, with a
