@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
 - `applications` (alias `apps`): **the applications with the fields you choose**, in a workbook, a PDF
   and CSV files. `--columns` takes any field of an application (owner, account source, Request Center
   and access request settings...), of its access profiles (`accessProfileCount`, `accessProfiles.name`)
