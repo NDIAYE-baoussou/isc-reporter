@@ -58,6 +58,10 @@ class Isc:
         return self._api("ConnectorRuleManagementApi")
 
     @property
+    def apps(self):
+        return self._api("AppsApi")
+
+    @property
     def custom_forms(self):
         return self._api("CustomFormsApi")
 

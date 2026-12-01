@@ -190,6 +190,13 @@ td .dot { margin-right: 6px; }
                color: var(--muted); font-size: 12px; }
 .filter-note button { padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12px; }
 
+/* -- in the page of all the configuration ------------------------------------------------------- */
+
+.xlink { color: var(--accent); cursor: pointer; text-decoration: none; border-bottom: 1px dotted currentColor; }
+.xlink:hover, .xlink:focus-visible { border-bottom-style: solid; outline: none; }
+.in-hub header.top { padding: 6px 16px; }
+.in-hub header.top > div:first-child { display: none; }      /* its title: the tab of the page says it */
+
 @media print {
   .panel-bar, .cell-toggle, .codeblock-head button { display: none !important; }
   .cell { max-height: none; }

@@ -1490,7 +1490,7 @@ def _docx_workflow(document, doc: WorkflowDoc) -> None:
     document.paragraph(word.Run("In short. ", bold=True), summary)
     if card.get("Description"):
         document.paragraph(word.Run("Its description. ", bold=True), card["Description"])
-    document.review([(check, f"{details} ({where})" if where and where != "workflow" else details)
+    document.review([(check, where if where != "workflow" else "")
                      for severity, where, check, details in doc.checks if severity == WARNING],
                     sum(1 for c in doc.checks if c[0] != WARNING))
     failures = card.get("Failures", "")

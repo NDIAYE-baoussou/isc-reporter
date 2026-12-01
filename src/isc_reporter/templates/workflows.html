@@ -467,6 +467,10 @@ pre.json { margin: 0; padding: 12px; background: var(--panel); border: 1px solid
         if (column === "Started" || column === "Ended") return el("span", { class: "tnum", text: value });
         return undefined;
       };
+      options.links = { "Object": function (row) {
+        var kinds = ["Source", "Identity attribute", "Identity profile", "Lifecycle state", "Role", "Workflow"];
+        return row.Exists === "yes" && kinds.indexOf(row.Type) >= 0 ? [row.Type, row.Object] : null;
+      } };
       if (state.tab === "rows") {
         options.onRow = function (row) { show(row.Step); };
         options.rowClass = function (row) { return state.focus === row.Step ? "on" : ""; };
@@ -638,6 +642,14 @@ pre.json { margin: 0; padding: 12px; background: var(--panel); border: 1px solid
   $("download").addEventListener("click", download);
   $("print").addEventListener("click", function () { window.print(); });
   document.addEventListener("keydown", function (event) { if (event.key === "Escape" && state.focus) focus(state.focus); });
+
+  // In the page of all the configuration: a workflow and one of its steps, the landscape, a tab.
+  UI.onOpen(function (target) {
+    if (target.workflow && byId[target.workflow]) open(target.workflow);
+    else if ("workflow" in target) open(null);
+    if (target.step) show(target.step);
+    if (target.tab) showTab(target.tab, target.severity);
+  });
 
   renderHeader();
   var start = decodeURIComponent((location.hash || "").slice(1));

@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root {
+  --bg: #f4f6f8; --panel: #ffffff; --ink: #1f2933; --muted: #5f6b76; --line: #dde3e8;
+  --accent: #1e88e5; --hover: #eef4fb; --box: #ffffff; --faint: #f5f7fa; --warn: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12171c; --panel: #1a2128; --ink: #e3e9ee; --muted: #9aa9b5; --line: #2c3640;
+    --accent: #64b5f6; --hover: #22303c; --box: #1f2830; --faint: #1a2128; --warn: #ef9a9a;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+button, input { font: inherit; color: inherit; }
+[hidden] { display: none !important; }
+header.top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px;
+  padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+h1 { margin: 0; font-size: 19px; }
+.sub { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+.finder { position: relative; flex: 1 1 360px; max-width: 620px; }
+#search { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--box); }
+#search:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+#results {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; max-height: 70vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.18);
+}
+.result {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1px 8px; align-items: center; width: 100%;
+  padding: 7px 12px; border: 0; background: none; text-align: left; cursor: pointer;
+}
+.result.on, .result:hover { background: var(--hover); }
+.result .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result .where { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+.result .detail { grid-column: 2 / -1; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+                  white-space: nowrap; }
+.results-note { padding: 8px 12px; color: var(--muted); font-size: 12.5px; }
+nav.areas {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 0 14px; background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+nav.areas .area {
+  display: inline-flex; align-items: center; gap: 7px; margin-bottom: -1px; padding: 9px 12px 8px; border: 0;
+  border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer;
+}
+nav.areas .area:hover { color: var(--ink); background: var(--hover); }
+nav.areas .area.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+nav.areas .back {
+  margin-left: auto; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--box);
+  cursor: pointer;
+}
+nav.areas .back:hover { border-color: var(--accent); }
+main { position: relative; flex: 1; min-height: 0; }
+#overview { position: absolute; inset: 0; overflow: auto; padding: 18px 20px 32px; }
+.area-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.area-missing { position: absolute; inset: 0; padding: 32px 20px; color: var(--muted); }
+.lead { margin: 0 0 16px; max-width: 900px; color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.card {
+  display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--panel);
+}
+.card h2 { margin: 0; font-size: 15px; }
+.card dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 13px; }
+.card dt { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+.card dd { margin: 0; color: var(--muted); }
+.card .missing { margin: 0; color: var(--muted); }
+.card .open {
+  align-self: flex-start; margin-top: auto; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--box); cursor: pointer;
+}
+.card .open:hover { border-color: var(--accent); color: var(--accent); }
+h2.section { margin: 22px 0 10px; font-size: 16px; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); font-size: 13px; }
+th { padding: 7px 10px; border-bottom: 1px solid var(--line); background: var(--faint); color: var(--muted);
+     font-size: 11.5px; letter-spacing: .03em; text-align: left; text-transform: uppercase; }
+td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; white-space: pre-line; }
+tr.pick { cursor: pointer; }
+.empty { padding: 8px; color: var(--muted); }
+.toast {
+  position: fixed; bottom: 18px; left: 50%; z-index: 30; transform: translateX(-50%); padding: 8px 14px;
+  border-radius: 8px; background: var(--ink); color: var(--panel); font-size: 13px;
+}
+@media (max-width: 720px) {
+  header.top { padding: 10px 14px; }
+  #overview { padding: 14px; }
+}
+/*__REPORT_CSS__*/
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>__TITLE__</h1>
+    <p class="sub" id="subtitle"></p>
+  </div>
+  <div class="finder">
+    <input id="search" type="search" autocomplete="off" aria-label="Search the configuration" aria-controls="results"
+           placeholder="Search: a source, an attribute, a transform, a state, a role, a workflow… (press /)">
+    <div id="results" role="listbox" hidden></div>
+  </div>
+</header>
+<nav class="areas" id="areas" aria-label="Areas"></nav>
+<main>
+  <section id="overview" aria-label="Overview"></section>
+  <div id="frames"></div>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+/*__REPORT_JS__*/
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("data").textContent);
+  var el = UI.el;
+  var byId = {};
+  DATA.areas.forEach(function (area) { byId[area.id] = area; });
+  // The area shown, the last thing opened in each, the way back, the filters of the points to check.
+  var state = { area: "overview", last: {}, trail: [], severity: "all", where: "all", chosen: 0, results: [] };
+  var frames = {}, loaded = {}, waiting = {};
+
+  function $(id) { return document.getElementById(id); }
+
+  // -- the areas -------------------------------------------------------------------------------------------
+
+  function renderAreas() {
+    var nav = $("areas");
+    nav.replaceChildren();
+    [{ id: "overview", label: "Overview" }].concat(DATA.areas).forEach(function (area) {
+      var on = state.area === area.id;
+      var button = el("button", { type: "button", class: "area" + (on ? " on" : ""), "aria-current": on ? "page" : null,
+                                  onclick: function () { show(area.id, null); } }, area.label);
+      if (area.warnings) button.append(UI.count(area.warnings, "warn", area.warnings + " warning(s)"));
+      if (area.id !== "overview" && !area.html) button.append(UI.pill("not read", "off"));
+      nav.append(button);
+    });
+    nav.append(el("button", { type: "button", class: "back", hidden: !state.trail.length,
+                              title: "Back to what was open before", onclick: back }, "← Back"));
+  }
+
+  // Shows an area, and in it *target* (what its page opens: a source, a workflow, a state...).
+  function show(id, target, remember) {
+    if (!byId[id] && id !== "overview") return;
+    if (remember !== false && (id !== state.area || target)) {
+      state.trail.push({ area: state.area, target: state.last[state.area] || null });
+      if (state.trail.length > 50) state.trail.shift();
+    }
+    state.area = id;
+    if (target) state.last[id] = target;
+    $("overview").hidden = id !== "overview";
+    Object.keys(frames).forEach(function (key) { frames[key].hidden = key !== id; });
+    if (id !== "overview") reveal(byId[id], target);
+    try { history.replaceState(null, "", "#" + id); } catch (e) { /* file:// */ }
+    renderAreas();
+  }
+
+  function reveal(area, target) {
+    var frame = frames[area.id];
+    if (!frame) {
+      if (!area.html) {
+        frame = el("div", { class: "area-missing" }, el("p", { text: area.label + ": " + area.note }));
+      } else {
+        frame = el("iframe", { class: "area-frame", title: area.label });
+        frame.addEventListener("load", function () {
+          loaded[area.id] = true;
+          if (waiting[area.id]) { send(area.id, waiting[area.id]); waiting[area.id] = null; }
+        });
+        frame.srcdoc = area.html;          // the page of the area, read once, kept while the page is open
+      }
+      frames[area.id] = frame;
+      $("frames").append(frame);
+    }
+    frame.hidden = false;
+    if (target && area.html) {
+      if (loaded[area.id]) send(area.id, target); else waiting[area.id] = target;
+    }
+  }
+
+  function send(id, target) { frames[id].contentWindow.postMessage({ iscr: "open", target: target }, "*"); }
+
+  function back() {
+    var previous = state.trail.pop();
+    if (previous) show(previous.area, previous.target, false);
+  }
+
+  // A link of a page: what it names, found in the index of everything the pages document.
+  var KINDS = { "workflow trigger": "Workflow", "workflow step": "Workflow", "workflow that sets it": "Workflow",
+                "dimension": "Role" };
+  function find(kind, name) {
+    var wanted = String(name).toLowerCase();
+    var sought = KINDS[String(kind).toLowerCase()] || kind;
+    return DATA.index.filter(function (entry) { return entry.kind === sought && entry.keys.indexOf(wanted) >= 0; })[0];
+  }
+
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.iscr !== "goto") return;
+    var from = Object.keys(frames).filter(function (key) { return frames[key].contentWindow === event.source; })[0];
+    if (!from) return;
+    var entry = find(data.kind, data.name);
+    if (entry) show(entry.area, entry.target);
+    else toast(data.kind + " '" + data.name + "' is not documented in this page.");
+  });
+
+  var toasting = null;
+  function toast(text) {
+    var box = $("toast");
+    box.textContent = text;
+    box.hidden = false;
+    clearTimeout(toasting);
+    toasting = setTimeout(function () { box.hidden = true; }, 3500);
+  }
+
+  // -- the search ----------------------------------------------------------------------------------------
+
+  function search(query) {
+    var words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    var found = DATA.index.filter(function (entry) {
+      return words.every(function (word) { return entry.search.indexOf(word) >= 0; });
+    });
+    function rank(entry) {
+      var name = entry.name.toLowerCase(), first = words[0];
+      return name === query.toLowerCase().trim() ? 0 : name.indexOf(first) === 0 ? 1 : name.indexOf(first) >= 0 ? 2 : 3;
+    }
+    found.sort(function (a, b) { return rank(a) - rank(b) || a.name.localeCompare(b.name); });
+    return found;
+  }
+
+  function renderResults() {
+    var box = $("results"), query = $("search").value.trim();
+    box.replaceChildren();
+    if (!query) { box.hidden = true; return; }
+    var found = search(query);
+    state.results = found.slice(0, 80);
+    state.chosen = Math.min(state.chosen, Math.max(state.results.length - 1, 0));
+    if (!found.length) box.append(el("div", { class: "results-note", text: "Nothing matches." }));
+    state.results.forEach(function (entry, index) {
+      box.append(el("button", { type: "button", class: "result" + (index === state.chosen ? " on" : ""), role: "option",
+                                "aria-selected": index === state.chosen ? "true" : "false",
+                                onclick: function () { choose(entry); } },
+        UI.pill(entry.kind), el("span", { class: "name", text: entry.name }),
+        el("span", { class: "where", text: byId[entry.area].label }),
+        entry.detail ? el("span", { class: "detail", text: entry.detail }) : null));
+    });
+    if (found.length > state.results.length) {
+      box.append(el("div", { class: "results-note", text: (found.length - state.results.length) + " more: add a word." }));
+    }
+    box.hidden = false;
+  }
+
+  function choose(entry) {
+    $("results").hidden = true;
+    $("search").blur();
+    show(entry.area, entry.target);
+  }
+
+  $("search").addEventListener("input", function () { state.chosen = 0; renderResults(); });
+  $("search").addEventListener("focus", function () { if ($("search").value.trim()) renderResults(); });
+  $("search").addEventListener("keydown", function (event) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      var step = event.key === "ArrowDown" ? 1 : -1;
+      state.chosen = Math.max(0, Math.min(state.results.length - 1, state.chosen + step));
+      renderResults();
+    } else if (event.key === "Enter" && state.results[state.chosen]) {
+      choose(state.results[state.chosen]);
+    } else if (event.key === "Escape") {
+      $("results").hidden = true;
+      $("search").blur();
+    }
+  });
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest || !event.target.closest(".finder")) $("results").hidden = true;
+  });
+  document.addEventListener("keydown", function (event) {
+    var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
+    if (event.key === "/" && !typing) { event.preventDefault(); $("search").focus(); }
+  });
+
+  // -- the overview --------------------------------------------------------------------------------------
+
+  function renderOverview() {
+    var box = $("overview");
+    box.replaceChildren();
+    box.append(el("p", { class: "lead", text: "The configuration of the tenant, area by area: open an area in its tab, " +
+      "search everything at the top, or open a point to check below. A link in an area opens what it names in another " +
+      "one; Back returns to where you were." }));
+    var cards = el("div", { class: "cards" });
+    DATA.areas.forEach(function (area) {
+      var card = el("article", { class: "card" }, el("h2", { text: area.label }));
+      if (area.html) {
+        var list = el("dl");
+        area.counts.forEach(function (pair) {
+          var value = typeof pair[1] === "number" ? pair[1].toLocaleString() : String(pair[1]);
+          list.append(el("dt", { text: value }), el("dd", { text: pair[0] }));
+        });
+        card.append(list, el("div", { class: "pills" },
+          UI.pill(area.warnings + " warning(s)", area.warnings ? "warn" : "ok"),
+          area.info ? UI.pill(area.info + " information", "info") : null),
+          el("button", { type: "button", class: "open", onclick: function () { show(area.id, null); } }, "Open"));
+      } else {
+        card.append(el("p", { class: "missing", text: area.note }));
+      }
+      cards.append(card);
+    });
+    box.append(cards);
+    box.append(el("h2", { class: "section", text: "Points to check" }));
+    var bar = el("div", { class: "panel-bar" }, el("span", { text: "Area" }));
+    var group = el("div", { class: "seg", role: "group", "aria-label": "Area" });
+    [{ id: "all", label: "All" }].concat(DATA.areas.filter(function (a) { return a.html; })).forEach(function (area) {
+      var on = state.where === area.id;
+      group.append(el("button", { type: "button", class: on ? "on" : null, "aria-pressed": on ? "true" : "false",
+                                  onclick: function () { state.where = area.id; renderOverview(); } }, area.label));
+    });
+    bar.append(group);
+    box.append(bar);
+    var checks = DATA.checks.filter(function (c) { return state.where === "all" || c.area === state.where; });
+    var filter = UI.severityFilter(checks, state.severity, function (severity) { state.severity = severity; renderOverview(); });
+    if (checks.length) box.append(filter.bar);
+    box.append(UI.table(filter.rows, {
+      columns: ["Severity", "Area", "Object", "Check", "Details"], empty: "Nothing to check.",
+      onRow: function (row) { show(row.area, row.target); },
+      canPick: function (row) { return !!byId[row.area] && !!byId[row.area].html; } }));
+    UI.cap(box);
+  }
+
+  // -- start -----------------------------------------------------------------------------------------------
+
+  var areas = DATA.areas.filter(function (a) { return a.html; }).length;
+  $("subtitle").textContent = DATA.subtitle + " · " + areas + " area(s) · " + DATA.index.length.toLocaleString() +
+    " objects to search";
+  renderOverview();
+  var start = (location.hash || "").slice(1);
+  show(byId[start] ? start : "overview", null, false);
+})();
+</script>
+</body>
+</html>

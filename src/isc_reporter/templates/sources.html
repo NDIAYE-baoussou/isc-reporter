@@ -406,9 +406,20 @@ tr.pick:hover td { background: var(--hover); }
     });
   }
 
+  // What the objects a source names are, in the page of all the configuration.
+  var LINKS = { "Workflow": "Workflow", "Transform": "Transform", "Role": "Role", "Identity profile": "Identity profile",
+                "Lifecycle state": "Lifecycle state", "Provisioning policy": "Source" };
+
   function renderPanel() {
     var panel = $("panel"), source = current(), rows = rowsOf(state.tab);
-    var options = { code: CODE };
+    var options = { code: CODE, links: {
+      "Object": function (row) {
+        var kind = LINKS[row.Type];
+        return kind ? [kind, kind === "Source" ? String(row.Object).split(" / ")[0] : row.Object] : null;
+      },
+      "Identity attribute": function (row) {
+        return row["Identity profile"] ? ["Identity attribute", row["Identity profile"] + "/" + row["Identity attribute"]] : null;
+      } } };
     panel.replaceChildren();
     if (state.tab === "checks") {
       var filter = UI.severityFilter(rows, state.severity, function (severity) {
@@ -543,6 +554,13 @@ tr.pick:hover td { background: var(--hover); }
   $("download").addEventListener("click", download);
   $("print").addEventListener("click", function () { window.print(); });
   document.addEventListener("keydown", function (event) { if (event.key === "Escape" && state.focus) focus(state.focus); });
+
+  // In the page of all the configuration: a source, the landscape, a tab.
+  UI.onOpen(function (target) {
+    if (target.source && byId[target.source]) open(target.source);
+    else if ("source" in target) open(null);
+    if (target.tab) showTab(target.tab, target.severity);
+  });
 
   renderHeader();
   var start = decodeURIComponent((location.hash || "").slice(1));

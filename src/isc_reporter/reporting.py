@@ -350,6 +350,7 @@ class Report:
     expand: Expand | None = None
     origin: str = ""
     truncated: bool = False
+    notes: list[str] = field(default_factory=list)      # what could not be read, shown with the figures
 
     @property
     def headers(self) -> list[str]:
@@ -377,6 +378,7 @@ class Report:
         base = [("Results", len(self.docs))]
         if self.truncated:
             base.append(("Note", "limited by --limit: more results exist"))
+        base += [("Note", note) for note in self.notes]
         return base + [(label, func(self.docs)) for label, func in self.report_type.figures]
 
     def breakdown(self, b: Breakdown) -> list[tuple[str, int]]:
@@ -404,10 +406,14 @@ class Report:
 
 def build(report_type: ReportType, docs: list[dict], *, query: str = "", title: str = "",
           columns: list[str] | None = None, group_by: list[str] | None = None,
-          expand: str | None = None, origin: str = "", truncated: bool = False) -> Report:
-    """Assemble a report; *columns* / *group_by* (dotted paths) replace the type's defaults."""
-    chosen = [col(path) for path in columns] if columns else (report_type.columns or auto_columns(docs))
-    breakdowns = [by(path) for path in group_by] if group_by else report_type.breakdowns
+          expand: str | None = None, origin: str = "", truncated: bool = False,
+          headers: dict[str, str] | None = None, notes: list[str] | None = None) -> Report:
+    """Assemble a report; *columns* / *group_by* (dotted paths) replace the type's defaults, with the header
+    *headers* gives a path, if any."""
+    headers = headers or {}
+    chosen = ([col(path, headers.get(path)) for path in columns] if columns
+              else (report_type.columns or auto_columns(docs)))
+    breakdowns = [by(path, headers.get(path)) for path in group_by] if group_by else report_type.breakdowns
     detail = None
     if expand:
         detail = report_type.expands.get(expand)
@@ -416,7 +422,7 @@ def build(report_type: ReportType, docs: list[dict], *, query: str = "", title: 
             raise UsageError(f"'{report_type.name}' cannot expand {expand!r} (choose: {options})")
     default_title = report_type.name.replace("-", " ").capitalize() + " report"
     return Report(title or default_title, report_type, query or report_type.default_query,
-                  docs, chosen, breakdowns, detail, origin, truncated)
+                  docs, chosen, breakdowns, detail, origin, truncated, list(notes or []))
 
 
 def auto_columns(docs: list[dict], limit: int = 25) -> list[Col]:

@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 
 from isc_reporter import (
@@ -1027,7 +1027,7 @@ def source_rows(result: Result) -> list[dict]:
     columns = ["Source", "Connector", "Connection", "Authoritative", "Provisioning", "Service desk", "Health",
                "Accounts", "Uncorrelated", "Account correlation", "Manager correlation",
                "Provisioning policies",
-               "Attribute sync", "Aggregation schedule", "Last aggregation", "Owner", "Description"]
+               "Attribute sync", "Aggregation schedule", "Last aggregation", "Owner", "Description", "Id"]
     rows = []
     for doc in result.docs:
         row = {column: doc.row.get(column, "") for column in columns}
@@ -1185,7 +1185,7 @@ def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
                                   note="Who creates and feeds the identities, and where ISC writes.")]
     for doc in docs:
         sections.append(dashboard.Section(f"{doc.name}: identity card",
-                                          [{"Setting": k, "Value": v} for k, v in doc.card],
+                                          [{"Setting": k, "Value": v} for k, v in essential_card(doc)],
                                           ["Setting", "Value"]))
         sections.append(dashboard.Section(f"{doc.name}: data flow", [], [], figure=_figure(doc.flow_map)))
         sections.append(dashboard.Section(f"{doc.name}: identity attributes it feeds", doc.inbound,
@@ -1193,8 +1193,8 @@ def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
                                            "How"]))
         sections.append(dashboard.Section(f"{doc.name}: what ISC writes to it", doc.outbound,
                                           ["Policy", "Account attribute", "Value", "Coming from"]))
-        sections.append(dashboard.Section(f"{doc.name}: what depends on it", doc.used_by,
-                                          ["Type", "Object", "How", "Where"]))
+        sections.append(dashboard.Section(f"{doc.name}: what depends on it", dependants(doc),
+                                          ["Type", "Count", "Objects"]))
     sections.append(dashboard.Section("Points to check", result.checks,
                                       ["Severity", "Source", "Where", "Check", "Details"]))
     return dashboard.Dashboard(
@@ -1241,14 +1241,13 @@ DOCX_READING = [
                              "identity profiles in the middle, the sources ISC writes to on the right; each "
                              "numbered arrow is a flow, explained in the table below the map."),
     ("The data flow of a source",
-     "the identity attributes ISC writes to the source and the sources they come from, on its left; the "
-     "identity attributes it feeds and the sources they are written to, on its right."),
-    ("Colours of the maps",
-     "green: the source creates identities or feeds them; blue: ISC provisions it with "
-                            "its connector; orange: by tickets or work items; grey: neither. Dashed: "
-                            "correlation, or lifecycle actions only."),
-    ("Colours of the tables", "red: a warning, probably wrong; blue: information; green: good news or "
-                              "enabled; grey: disabled or not set."),
+     "the identity attributes ISC writes to the source and the sources they come "
+                                  "from, on its left; the identity attributes it feeds and the sources they "
+                                  "are "
+                                  "written to, on its right. Green: creates identities or feeds them; blue: "
+                                  "provisioned by its connector; orange: by tickets or work items; grey: "
+                                  "neither; "
+                                  "dashed: correlation, or lifecycle actions only."),
 ]
 ACTION_FILLS = {"Enable": "E2EFDA", "Disable": "FFE0B2", "Delete": "F8CBAD"}
 #: What a source is for, in a sentence.
@@ -1257,8 +1256,6 @@ ROLE_SENTENCES = {"authoritative": "creates the identities of the tenant",
                   "provisioned": "is a system ISC changes through its connector",
                   "tickets": "is a system ISC changes through tickets or work items for people",
                   "other": "is neither read for identities nor changed by ISC"}
-TECHNICAL = ("Id", "Account id attribute", "Account name attribute", "Entitlement types",
-             "Before provisioning rule")
 
 
 def _plural(count: int, noun: str, plural: str = "") -> str:
@@ -1272,9 +1269,34 @@ def _table(document, rows: list[dict], columns: list[str], widths: list[float], 
         document.paragraph("None.", style="Note")
 
 
+def essential_card(doc: SourceDoc) -> list[tuple[str, str]]:
+    """The identity card of the Word document and the PDF: what the source is, how it is connected, who owns
+    it and how it is doing. The rest of the card is in the Excel file (Sources sheet)."""
+    card = dict(doc.card)
+    accounts = card.get("Accounts", "")
+    if accounts and card.get("Uncorrelated accounts") not in (None, "", "0"):
+        accounts += f" ({card['Uncorrelated accounts']} uncorrelated)"
+    connector = " · ".join(part for part in (card.get("Connector", ""), card.get("Connection", "")) if part)
+    pairs = [("Role", ROLES[doc.role][1]), ("Connector", connector),
+             ("How ISC changes its accounts", card.get("How ISC changes its accounts", "")),
+             ("Owner", card.get("Owner", "")), ("Health", card.get("Health", "")), ("Accounts", accounts)]
+    return [(label, value) for label, value in pairs if value]
+
+
+def dependants(doc: SourceDoc) -> list[dict]:
+    """What depends on the source, one line per type: how many, and their names."""
+    names: dict[str, list[str]] = defaultdict(list)
+    for row in doc.used_by:
+        if row["Object"] not in names[row["Type"]]:
+            names[row["Type"]].append(row["Object"])
+    return [{"Type": kind, "Count": len(objects), "Objects": ", ".join(objects)} for kind,
+            objects in names.items()]
+
+
 def write_docx(path: str, result: Result, title: str = "") -> str:
-    """The documentation as a Word document: what needs a review first, the landscape, then a chapter per
-    source, in plain words with its technical details last."""
+    """The documentation as a Word document: the landscape, then a chapter per source, each fact once. The
+    rest of the identity cards, the account schemas, the correlation as configured and the identifiers are in
+    the Excel file."""
     from isc_reporter import word
 
     data = result.data
@@ -1282,13 +1304,16 @@ def write_docx(path: str, result: Result, title: str = "") -> str:
     _docx_glance(document, result)
     document.contents()
     document.heading("About this document", 1)
-    document.paragraph("This document describes the sources of the tenant, as configured when it was "
-                       "generated: what each source is for and how it is connected, the identity attributes "
-                       "it feeds, what ISC writes to it, how its accounts are linked to identities, what the "
-                       "lifecycle states do to them, the access defined on it and what depends on it. It was "
-                       "rebuilt from the configuration by isc-reporter; nothing was changed in the tenant. "
-                       "Each chapter starts in plain words, with what needs a review; the technical details "
-                       "(account schema, identifiers) come last.")
+    document.paragraph("The sources of the tenant, as configured when this document was generated: what each "
+                       "source is for, the identity attributes it feeds, what ISC writes to it, how its "
+                       "accounts "
+                       "are linked to identities, what the lifecycle states do to them, the access defined "
+                       "on it "
+                       "and what depends on it. It was rebuilt from the configuration by isc-reporter; "
+                       "nothing "
+                       "was changed in the tenant. The full identity card of each source, its account "
+                       "schema, "
+                       "its correlation as configured and the identifiers are in the Excel file.")
     for term, text in DOCX_READING:
         document.bullet(word.Run(term + ": ", bold=True), text)
     document.heading("Source landscape", 1)
@@ -1297,10 +1322,7 @@ def write_docx(path: str, result: Result, title: str = "") -> str:
     tickets = f", {counts['tickets']} of them through tickets or work items" if counts["tickets"] else ""
     document.paragraph(word.Run("In short. ", bold=True),
                        f"{_plural(counts['authoritative'], 'source')} create the identities{feeds}; ISC "
-                       f"writes to {_plural(counts['provisioned'] + counts['tickets'], 'source')}{tickets}. "
-                       "The map shows "
-                       f"{_plural(len(result.flows), 'flow')} of data between the sources and the identity "
-                       "profiles.")
+                       f"writes to {_plural(counts['provisioned'] + counts['tickets'], 'source')}{tickets}.")
     if result.landscape.nodes:
         width, height = diagram.picture_size(result.landscape)
         document.picture(diagram.picture(result.landscape), "emf", width, height, "Source landscape")
@@ -1324,28 +1346,21 @@ def write_docx(path: str, result: Result, title: str = "") -> str:
 
 
 def _docx_glance(document, result: Result) -> None:
-    """The box on the first page: the figures, and the warnings."""
-    from isc_reporter import word
-
+    """The box on the first page: the figures, and how many warnings each source has."""
     docs = result.docs
-    warnings = [c for c in result.checks if c["Severity"] == WARNING]
     counts = {role: sum(1 for d in docs if d.role == role) for role in ROLES}
     figures = (f"{_plural(len(docs), 'source')} documented: {counts['authoritative']} create identities, "
                f"{counts['feeds']} feed their attributes, {counts['provisioned'] + counts['tickets']} are "
                f"changed by ISC ({counts['tickets']} through tickets or work items), {counts['other']} "
                "neither. "
                f"{_plural(sum(len(d.used_by) for d in docs), 'object')} in the configuration depend on them.")
-    def place(check: dict) -> str:
-        where = check["Where"] if check["Where"] and check["Where"] != check["Source"] else ""
-        return ", ".join(part for part in (check["Source"], where) if part)
-
-    bullets = [[word.Run(c["Check"] + ". ", bold=True), c["Details"],
-                word.Run(f" ({place(c)})" if place(c) else "", colour=word.MUTED)] for c in warnings[:6]]
-    notes = [f"And {len(warnings) - 6} more warning(s)."] if len(warnings) > 6 else []
-    notes.append("Each chapter starts with what needs a review in that source.")
-    document.callout("At a glance: " + (_plural(len(warnings), "warning") + " to review" if warnings
+    warnings = Counter(c["Source"] or "across the sources" for c in result.checks if c["Severity"] == WARNING)
+    total = sum(warnings.values())
+    where = ", ".join(f"{name}: {count}" for name, count in warnings.items())
+    document.callout("At a glance: " + (f"{_plural(total, 'warning')} to review" if total
                                         else "nothing needs a review"),
-                     [figures], bullets, tone="warn" if warnings else "ok", notes=notes)
+                     [figures] + ([f"Warnings by chapter: {where}."] if total else []),
+                     tone="warn" if total else "ok")
 
 
 def _correlation_words(row: dict) -> str:
@@ -1362,56 +1377,66 @@ def _docx_source(document, doc: SourceDoc) -> None:
 
     document.heading(doc.name, 1)
     card = dict(doc.card)
-    written = len({r["Account attribute"] for r in doc.outbound})
     connector = card.get("Connector", "")
+    written = len({r["Account attribute"] for r in doc.outbound})
     fed = len({r["Identity attribute"] for r in doc.inbound})
-    exchanges = [f"it feeds {_plural(fed, 'identity attribute')}" if fed else "",
-                 f"ISC writes {_plural(written, 'account attribute')} to it" if written else ""]
-    exchanges = [part for part in exchanges if part]
+    exchanges = []
+    if fed:
+        exchanges.append(f"it feeds {_plural(fed, 'identity attribute')}")
+    if written:
+        exchanges.append(f"ISC writes {_plural(written, 'account attribute')} to it")
+    sentence = " and ".join(exchanges)
     summary = (f"{doc.name}" + (f" ({connector})" if connector and connector != doc.name else "")
                + f" {ROLE_SENTENCES.get(doc.role, ROLES[doc.role][1].lower())}. "
-               + (" and ".join(exchanges)[:1].upper() + " and ".join(exchanges)[1:] + ". " if exchanges else
-                  "" if doc.role == "other" else "No identity attribute is read from it and ISC writes none "
-                  "to it. ")
+               + (sentence[:1].upper() + sentence[1:] + ". " if exchanges else "")
                + f"{_plural(len(doc.used_by), 'object')} in the configuration depend on it.")
-    if card.get("Accounts"):
-        summary += f" It holds {card['Accounts']} accounts."
     document.paragraph(word.Run("In short. ", bold=True), summary)
-    document.review([(check, f"{details} ({where})" if where and where != doc.name else details)
-                     for severity, where, check, details in doc.checks if severity == WARNING],
+    document.review([(check, where if where != doc.name else "")
+                     for severity, where, check, _ in doc.checks if severity == WARNING],
                     sum(1 for c in doc.checks if c[0] != WARNING))
     health = card.get("Health", "").split(":")[0]
-    plain = [pair for pair in doc.card if pair[0] not in TECHNICAL]
-    document.properties([("Role", ROLES[doc.role][1]), *plain],
-                        tones={"Health": {"Healthy": "ok", "Error": "warn"}.get(health, "")})
+    document.properties(essential_card(doc), tones={"Health": {"Healthy": "ok",
+                                                               "Error": "warn"}.get(health, "")})
     document.heading("Data flow", 2)
     width, height = diagram.picture_size(doc.flow_map)
     document.picture(diagram.picture(doc.flow_map), "emf", width, height,
                      f"Data flow of the source {doc.name}")
-    _table(document, doc.flows, ["From", "To", "What"], [2, 2, 6])
-    document.heading("Identity attributes it feeds", 2)
-    _table(document, doc.inbound, ["Identity profile", "Identity attribute", "How"], [1.5, 1.6, 7.8])
-    document.heading("What ISC writes to it", 2)
-    _table(document, doc.outbound, ["Policy", "Account attribute", "Value", "Coming from"], [0.9, 1.8, 5, 3],
-           mono={"Account attribute"})
-    if doc.sync:
-        _table(document, doc.sync, ["Identity attribute", "Account attribute", "Synchronized"], [3, 3, 1.5],
-               caption="Attribute synchronization", fills={"Synchronized": word.YES_NO})
+    if doc.inbound:
+        document.heading("Identity attributes it feeds", 2)
+        _table(document, doc.inbound, ["Identity profile", "Identity attribute", "How"], [1.5, 1.6, 7.8])
+    if doc.outbound or doc.sync:
+        document.heading("What ISC writes to it", 2)
+        _table(document, doc.outbound, ["Policy", "Account attribute", "Value", "Coming from"], [0.9, 1.8, 5,
+                                                                                                 3],
+               mono={"Account attribute"})
+        if doc.sync:
+            _table(document, doc.sync, ["Identity attribute", "Account attribute", "Synchronized"],
+                   [3, 3, 1.5],
+                   caption="Attribute synchronization", fills={"Synchronized": word.YES_NO})
     document.heading("How its accounts are linked to identities", 2)
     if doc.correlation:
         for row in doc.correlation:
             document.bullet(_correlation_words(row))
     else:
         document.paragraph("No correlation: new accounts are not linked to their identity.", style="Note")
-    document.heading("Lifecycle", 2)
-    _table(document, doc.lifecycle, ["Identity profile", "Lifecycle state", "Identity state", "Accounts",
-                                     "Access profiles granted"], [1.6, 2.2, 1.8, 1.2, 3.5],
-           fills={"Accounts": ACTION_FILLS})
-    document.heading("Access", 2)
-    _table(document, doc.access, ["Access profile", "Enabled", "Requestable", "Entitlements", "Granted by"],
-           [2.2, 0.8, 1, 2.5, 3.5], fills={"Enabled": word.YES_NO})
+    acting = [row for row in doc.lifecycle if row.get("Accounts") or row.get("Access profiles granted")]
+    if acting:
+        document.heading("Lifecycle", 2)
+        _table(document, acting, ["Identity profile", "Lifecycle state", "Accounts",
+                                  "Access profiles granted"],
+               [2, 2.6, 1.2, 4], fills={"Accounts": ACTION_FILLS})
+    if doc.access:
+        document.heading("Access", 2)
+        _table(document, doc.access, ["Access profile", "Enabled", "Requestable", "Entitlements",
+                                      "Granted by"],
+               [2.2, 0.8, 1, 2.5, 3.5], fills={"Enabled": word.YES_NO})
     document.heading("What depends on it", 2)
-    _table(document, doc.used_by, ["Type", "Object", "How", "Where"], [1.4, 2.4, 3.5, 3.5])
+    rows = dependants(doc)
+    if rows:
+        for row in rows:
+            document.bullet(word.Run(f"{row['Type']} ({row['Count']}): ", bold=True), row["Objects"])
+    else:
+        document.paragraph("Nothing in the configuration read depends on it.", style="Note")
     document.heading("Points to check", 2)
     if doc.checks:
         document.table(["Severity", "Where", "Check", "Details"],
@@ -1419,16 +1444,6 @@ def _docx_source(document, doc: SourceDoc) -> None:
                        [0.9, 2, 2.2, 6], fills={"Severity": word.SEVERITY})
     else:
         document.paragraph("Nothing to check.", style="Note")
-    document.heading("Technical details", 2)
-    document.properties([pair for pair in doc.card if pair[0] in TECHNICAL])
-    _table(document, doc.schema, ["Account attribute", "Type", "Flags", "Read by", "Written by",
-                                  "Correlation"],
-           [2, 0.9, 1.4, 2.6, 2, 1.8], fills={"Flags": {"not in the schema": "warn"}},
-           mono={"Account attribute", "Type"}, caption="Account schema")
-    if doc.correlation:
-        _table(document, doc.correlation, ["Correlation", "Identity attribute", "Account attribute", "How"],
-               [1.2, 2, 2, 1.2], mono={"Identity attribute", "Account attribute", "How"},
-               caption="Correlation, as configured")
 
 
 # -- HTML -----------------------------------------------------------------------------------------

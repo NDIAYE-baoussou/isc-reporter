@@ -20,6 +20,35 @@ var UI = (function () {
     }
     return node;
   }
+  // -- in the page of all the configuration ---------------------------------------------------------------
+
+  // A report can be shown in a tab of the page of all the configuration (isc_reporter.config_doc): that page
+  // tells it what to open (onOpen), and opens what its links name, in this report or another (goto).
+  var inHub = false;
+  try { inHub = window.parent !== window; } catch (e) { inHub = false; }
+  if (inHub) document.documentElement.classList.add("in-hub");
+
+  function onOpen(handler) {
+    window.addEventListener("message", function (event) {
+      var data = event.data;
+      if (event.source === window.parent && data && data.iscr === "open") handler(data.target || {});
+    });
+  }
+  function goto(kind, name) {
+    if (inHub) window.parent.postMessage({ iscr: "goto", kind: kind, name: String(name) }, "*");
+  }
+  // *text* as a link that opens the object of *kind* named *name* in the page of all the configuration;
+  // plain text when the report is on its own.
+  function link(text, kind, name) {
+    if (!inHub || !kind || name == null || name === "") return String(text);
+    // what the page of all the configuration documents (ISCR_KNOWN, kind -> {name: 1}): no link to anything else
+    var known = window.ISCR_KNOWN;
+    if (known && !(known[kind] && known[kind][String(name).toLowerCase()])) return String(text);
+    function follow(event) { event.stopPropagation(); goto(kind, name); }
+    return el("a", { class: "xlink", tabindex: "0", title: "Open " + kind.toLowerCase() + " " + name, onclick: follow,
+                     onkeydown: function (event) { if (event.key === "Enter") follow(event); } }, String(text));
+  }
+
   function get(item, key) {          // checks are {severity, where...} on some pages, {Severity, Where...} on others
     var value = item[key];
     return value != null ? value : item[key.charAt(0).toUpperCase() + key.slice(1)];
@@ -173,6 +202,7 @@ var UI = (function () {
 
   // *rows*: objects. *options*: columns (default: the keys of the first row), code (columns in monospace),
   // cell(column, value, row) giving a node or text instead of the value (undefined: the usual rendering),
+  // links: per column, link(row) giving [kind, name] of what the value names (see link()),
   // onRow(row) and canPick(row) for rows that open something, rowClass(row), empty (the text without rows).
   // Numbers are aligned to the right; Severity, Enabled, Exists, Status... are shown as pills.
   function table(rows, options) {
@@ -195,6 +225,9 @@ var UI = (function () {
       columns.forEach(function (column) {
         var value = row[column], custom = options.cell ? options.cell(column, value, row) : undefined;
         var shown = custom !== undefined ? custom : content(column, value);
+        var named = custom === undefined && value != null && value !== "" && options.links && options.links[column] ?
+          options.links[column](row) : null;
+        if (named) shown = link(value, named[0], named[1]);
         var classes = numbers[column] ? "n" : code.indexOf(column) >= 0 ? "code" : null;
         line.append(el("td", { class: classes }, el("div", { class: "cell" }, shown)));
       });
@@ -251,5 +284,6 @@ var UI = (function () {
 
   return { el: el, pill: pill, severity: severity, count: count, summary: summary, head: head, section: section,
            tidy: tidy, field: field, checklist: checklist, codeBlock: codeBlock, table: table, cap: cap,
-           severityFilter: severityFilter, tabLabel: tabLabel, warnings: warnings };
+           severityFilter: severityFilter, tabLabel: tabLabel, warnings: warnings, inHub: inHub, onOpen: onOpen,
+           goto: goto, link: link };
 })();

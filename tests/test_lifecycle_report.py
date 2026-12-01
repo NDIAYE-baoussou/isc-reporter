@@ -269,10 +269,14 @@ def test_cli_from_a_snapshot_of_the_demo(tmp_path):
         if style is not None and style.get(f"{w}val").startswith("Heading"):
             text = "".join(t.text for t in paragraph.iter(f"{w}t"))
             headings.setdefault(style.get(f"{w}val"), []).append(text)
-    assert headings["Heading1"] == ["About this document", "Employees", "Contractors",
-                                    "Roles and the lifecycle states", "Across the profiles"]
+    assert headings["Heading1"] == ["About this document", "Employees", "Contractors", "Across the profiles"]
     assert headings["Heading2"].count("Lifecycle map") == 2 and len(media) == 2         # a map per profile
-    assert "Prehire (prehire)" in headings["Heading3"]
+    assert "Heading3" not in headings                                  # the states in one table
+    cells = {"".join(t.text or "" for t in cell.iter(f"{w}t")) for cell in body.iter(f"{w}tc")}
+    assert any(cell.startswith("Prehire (prehire)") for cell in cells)
+    styles = {p.find(f"{w}pPr/{w}pStyle").get(f"{w}val") for p in body.iter(f"{w}p")
+              if p.find(f"{w}pPr/{w}pStyle") is not None}
+    assert "Code" not in styles                                        # trees and JSON: in the Excel file
     assert all(name.endswith(".emf") for name in media)
     assert cli.main(["lifecycle", "--from", str(folder), "--profile", "Nobody", "-o", str(out),
                      "--log-dir", ""]) == 2
@@ -368,3 +372,24 @@ def test_a_pdf_cell_is_cut_to_fit_on_a_page():
     long = dashboard._pdf_cell("word " * 5000, style, 100, 280)
     assert 250 < long.wrap(100, 1e9)[1] <= 280                              # as much as fits, no more
     assert long.text.endswith("[cut here: the Excel file has the whole text]")
+
+
+def test_the_word_document_says_each_fact_once(tmp_path):
+    from isc_reporter import demo
+
+    result = report.analyse(demo.sample_lifecycle_report())
+    with zipfile.ZipFile(report.write_docx(str(tmp_path / "l.docx"), result)) as package:
+        body = ElementTree.fromstring(package.read("word/document.xml"))
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    text = "".join(t.text or "" for t in body.iter(f"{w}t"))
+    # a role: once in each state it applies to (Employees: 3, Contractors: 1), once in each profile's table
+    assert text.count("Expense tool") == 6
+    # a warning: its name in the review box and in the table of the points to check, its details once
+    assert text.count("Leaver state that removes nothing") == 2
+    assert text.count("Configured as inactive, but it disables no account") == 1
+    assert "Roles and the lifecycle states" not in text and "Transform tree" not in text
+    sheets = load_workbook(report.write_xlsx(str(tmp_path / "l.xlsx"), result))
+    states = list(sheets["States"].iter_rows(values_only=True))
+    roles = {row[2]: row[states[0].index("Roles")] for row in states[1:] if row[0] == "Employees"}
+    assert roles["Garden leave"] == "Building access (always)\nExpense tool (always)"
+    assert any("cloudLifecycleState" in str(row) for row in sheets["Mappings"].iter_rows(values_only=True))

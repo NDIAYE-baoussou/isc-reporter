@@ -339,3 +339,24 @@ def test_cli_from_the_tenant(tmp_path, monkeypatch):
     assert {(report.POLICY, "SAP / CREATE"), (report.WORKFLOW, "AD aggregation alert"),
             (report.PASSWORD, "Default")} <= used
     assert (tmp_path / "tenant.docx").exists() and not (tmp_path / "tenant.pdf").exists()
+
+
+def test_the_word_document_keeps_what_an_engineer_needs(tmp_path):
+    from isc_reporter import demo
+
+    result = report.analyse(demo.sample_source_doc())
+    with zipfile.ZipFile(report.write_docx(str(tmp_path / "s.docx"), result)) as package:
+        body = ElementTree.fromstring(package.read("word/document.xml")).find(
+            "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}body")
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    texts = ["".join(t.text or "" for t in p.iter(f"{w}t")) for p in body.iter(f"{w}p")]
+    sap = report.essential_card(next(d for d in result.docs if d.name == "SAP"))
+    assert [label for label, _ in sap] == ["Role", "Connector", "How ISC changes its accounts", "Owner",
+                                           "Health",
+                                           "Accounts"]
+    assert dict(sap)["Accounts"] == "640 (12 uncorrelated)"
+    assert "Account schema" not in texts and "Technical details" not in texts       # in the Excel file
+    assert "Role (1): Finance Analyst" in texts                                 # what depends on it, by type
+    book = load_workbook(report.write_xlsx(str(tmp_path / "s.xlsx"), result))
+    assert "Id" in [cell.value for cell in book["Sources"][1]]
+    report.write_pdf(str(tmp_path / "s.pdf"), result)

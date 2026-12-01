@@ -482,6 +482,17 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
         return { "Lifecycle state": u.state, "Type": u.type, "Object": u.object, "How": u.how, "Where": u.where, usage: u };
       }), { columns: ["Lifecycle state", "Type", "Object", "How", "Where"],
             empty: "Nothing else names the lifecycle states of this profile.",
+            links: { "Object": function (row) {
+              var type = row.usage.type;
+              if (/^Workflow/.test(type)) return ["Workflow", row.Object];
+              if (type === "Transform") return ["Transform", row.Object];
+              if (type === "Provisioning policy") return ["Source", String(row.Object).split(" / ")[0]];
+              if (type === "Identity attribute") {
+                var owner = row.usage.profile && row.usage.profile.charAt(0) !== "(" ? row.usage.profile : p.name;
+                return ["Identity attribute", owner + "/" + row.Object];
+              }
+              return null;
+            } },
             onRow: function (row) { select("state", row.usage.state); },
             canPick: function (row) { return !!nodeOf(row.usage.state); },
             cell: function (column, value, row) {
@@ -662,6 +673,16 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
   $("map").addEventListener("click", function () { if (state.selected) select(state.selected.kind, state.selected.id); });
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape" && state.selected) select(state.selected.kind, state.selected.id);
+  });
+
+  // In the page of all the configuration: a profile, one of its states, a tab.
+  UI.onOpen(function (target) {
+    if (target.profile != null && DATA.profiles[target.profile]) openProfile(target.profile);
+    if (target.state && profile() && profile().states[target.state]) {
+      state.selected = null;
+      select("state", target.state);
+    }
+    if (target.tab) showTab(target.tab, target.severity);
   });
 
   renderHeader();

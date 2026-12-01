@@ -156,19 +156,22 @@ class Document:
         self._box(body, background, {"left": (ink, 24)}, margin=140)
         self.paragraph("", style="Spacer")
 
-    def review(self, warnings: list[tuple[str, str]], information: int = 0, limit: int = 6) -> None:
-        """What needs a review, in a callout: each warning as *(what, details)*, at most *limit* of them, and
-        how many points of information there are besides; or that nothing does."""
-        info = [f"Also {information} point(s) of information, in the points to check."] if information else []
+    def review(self, warnings: list[tuple[str, str]], information: int = 0, limit: int = 8) -> None:
+        """What needs a review, in a callout: the name of each warning and where it is, as *(what, where)*,
+        at most *limit* of them. Their details are in the table of the points to check, not repeated here.
+        Or that nothing does."""
+        info = f" and {information} point(s) of information" if information else ""
         if not warnings:
-            self.callout("Nothing needs a review", ["No warning: nothing looks wrong in what was read."],
-                         tone="ok", notes=info)
+            self.callout("Nothing needs a review",
+                         [f"No warning{info}: see the points to check." if info else "No warning."],
+                         tone="ok")
             return
         more = len(warnings) - limit
         self.callout(f"To review: {len(warnings)} warning(s)",
-                     bullets=[[Run(what + ". ", bold=True), details] for what, details in warnings[:limit]],
-                     tone="warn",
-                     notes=([f"And {more} more, in the points to check."] if more > 0 else []) + info)
+                     bullets=[[Run(what, bold=True), Run(f" ({where})" if where else "", colour=MUTED)]
+                              for what, where in warnings[:limit]],
+                     tone="warn", notes=([f"And {more} more."] if more > 0 else [])
+                     + [f"Their details{info} are in the points to check, at the end of this chapter."])
 
     def _box(self, content: str, fill: str, borders: dict[str, tuple[str, int]], margin: int = 100,
              split: bool = False) -> None:

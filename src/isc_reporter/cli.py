@@ -41,7 +41,7 @@ def _list(value: str | None) -> list[str] | None:
 
 
 def _search(args) -> int:
-    from isc_reporter import report_writers, reporting
+    from isc_reporter import reporting
     from isc_reporter.search import search_all
 
     definition = reporting.load_definition(args.definition) if args.definition else {}
@@ -65,7 +65,14 @@ def _search(args) -> int:
                              group_by=_list(args.group_by) or definition.get("group_by"),
                              expand=args.expand or definition.get("expand"), origin=isc.base_url,
                              truncated=truncated)
-    base = _base(args, f"search-{report_type.name}")
+    _write_report(report, _base(args, f"search-{report_type.name}"), args)
+    return 0
+
+
+def _write_report(report, base: str, args) -> None:
+    """A search-like report in the formats asked for."""
+    from isc_reporter import report_writers
+
     for fmt in dict.fromkeys(args.format):
         if fmt == "xlsx":
             log.info("Excel: %s", report_writers.write_xlsx(report, base + ".xlsx"))
@@ -74,6 +81,39 @@ def _search(args) -> int:
         else:
             for path in report_writers.write_csv(report, base + ".csv"):
                 log.info("CSV: %s", path)
+
+
+def _applications(args) -> int:
+    from isc_reporter import applications
+
+    isc = _connect(args)
+    apps = applications.fetch(isc, args.filter, args.name)
+    log.info("%d application(s) read", len(apps))
+    if args.list_fields:
+        rows = applications.available_fields(apps)
+        width = max(len(path) for path, _, _ in rows)
+        print(f"{'Field':<{width}}  {'Column':<32} What it is")
+        for path, header, what in rows:
+            print(f"{path:<{width}}  {header:<32} {what}")
+        print("\nChoose them with --columns, comma-separated, e.g. --columns "
+              "name,owner.name,accessProfileCount")
+        return 0
+    if not apps:
+        raise UsageError("no application matches" if args.filter or args.name else "no application in the "
+                                                                                   "tenant")
+    columns, group_by = _list(args.columns), _list(args.group_by)
+    notes: list[str] = []
+    if applications.needs_access_profiles(columns, group_by, args.expand):
+        log.info("Reading the access profiles of %d application(s): one call each", len(apps))
+        notes = applications.add_access_profiles(isc, apps)
+        for note in notes:
+            log.warning("%s", note)
+    for path in applications.unknown_fields((columns or []) + (group_by or []), apps):
+        log.warning("No application has the field '%s': see --list-fields", path)
+    report = applications.build(apps, columns=columns, group_by=group_by, expand=args.expand,
+                                title=args.title or "", origin=isc.base_url,
+                                query=applications.query_text(args.filter, args.name), notes=notes)
+    _write_report(report, _base(args, "applications"), args)
     return 0
 
 
@@ -528,6 +568,19 @@ def _source_doc(args) -> int:
     return 0
 
 
+def _doc(args) -> int:
+    from isc_reporter import config_doc
+
+    doc = config_doc.read(None if args.paths else _connect(args), args.paths, args.only)
+    if not any(area.html for area in doc.areas):
+        raise UsageError("nothing could be documented: " + " ".join(area.note for area in doc.areas))
+    base = _base(args, "configuration")
+    path = base if base.lower().endswith(".html") else base + ".html"
+    config_doc.write_html(path, doc, args.title or "")
+    log.info("HTML: %s", path)
+    return 0
+
+
 def _workflow_doc(args) -> int:
     from isc_reporter import workflow_doc as report
 
@@ -737,6 +790,26 @@ def build_parser() -> argparse.ArgumentParser:
     output(p)
 
     command("types", _types, "List the search report types.")
+
+    p = command("applications", _applications,
+                "Applications (the source apps of the Applications page and the Request Center) with the "
+                "fields "
+                "you choose: one line per application, or one per access profile with --expand "
+                "access-profiles; --list-fields lists the fields. Changes nothing.",
+                aliases=["apps"])
+    p.add_argument("--columns",
+                   help="comma-separated fields instead of the default columns (see --list-fields)")
+    p.add_argument("--list-fields", action="store_true", help="list the fields that can be chosen, then stop")
+    p.add_argument("--name", action="append", metavar="NAME",
+                   help="only the applications with this name, * and ? as wildcards (repeatable)")
+    p.add_argument("--filter", metavar="FILTER",
+                   help='filter of the API, e.g. \'name sw "SAP"\' or "enabled eq true"')
+    p.add_argument("--group-by", help="comma-separated fields to count and chart")
+    p.add_argument("--expand", choices=["access-profiles"], help="also one line per access profile")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=2000, help="rows in the PDF table (default 2000)")
+    formats(p)
+    output(p)
 
     p = command("campaigns", _campaigns, "Certification campaign dashboard: progress, decisions, "
                                          "reviewers, overdue certifications.")
@@ -958,6 +1031,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--title", help="report title")
     p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
     formats(p, ("xlsx", "pdf", "docx", "html"), default=("xlsx", "pdf", "docx", "html"))
+    output(p)
+
+    p = command("doc", _doc,
+                "All the configuration in one interactive page, for the engineers: sources, identity "
+                "attribute "
+                "mappings and transforms, lifecycle states and roles, workflows, each in a tab; an overview "
+                "with "
+                "every point to check, one search across everything, and links from one area to the others. "
+                "Works offline. Changes nothing.",
+                aliases=["config-doc"])
+    p.add_argument("--from", dest="paths", nargs="+", metavar="PATH",
+                   help="exported JSON files or folders (a snapshot) instead of the tenant")
+    p.add_argument("--only", nargs="+", choices=["sources", "mappings", "lifecycle", "workflows"],
+                   help="only these areas (default: all)")
+    p.add_argument("--title", help="page title")
     output(p)
 
     p = command("role-impact", _role_impact, "Impact of enabling a role: the identities its membership "

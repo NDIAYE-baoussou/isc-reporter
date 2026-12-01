@@ -604,6 +604,55 @@ def sample_workflow_doc():
     return WorkflowDocData(workflows, [w["id"] for w in workflows], names, named, read, library, runs, "demo")
 
 
+def sample_applications() -> list[dict]:
+    """The applications of the fictional tenant with their access profiles: one disabled, one hidden from the
+    Request Center and without owner, one with no access profile."""
+    def profile(name, source, entitlements, requestable=True):
+        return {"id": name.lower().replace(" ", "-"), "name": name, "sourceName": source,
+                "requestable": requestable,
+                "disabled": False, "entitlementCount": entitlements, "description": ""}
+
+    def app(ident, name, source, owner, profiles, enabled=True, center=True, description=""):
+        return {"id": ident, "cloudAppId": str(9100 + len(ident)), "name": name, "description": description,
+                "enabled": enabled, "appCenterEnabled": center, "provisionRequestEnabled": enabled and center,
+                "matchAllAccounts": False, "created": "2025-04-02T08:15:00.000Z",
+                "modified": "2026-09-30T14:40:00.000Z",
+                "accountSource": {"id": source, "type": "SOURCE", "name": source, "useForPasswordManagement":
+                                  source == "Active Directory", "passwordPolicies": []},
+                "owner": {"type": "IDENTITY", "id": owner.lower().replace(" ", "-"),
+                          "name": owner} if owner else None,
+                "accessProfiles": profiles, "accessProfileCount": len(profiles)}
+
+    return [
+        app("app-ad", "Active Directory", "Active Directory", "Alex Admin",
+            [profile("Birthright - Active Directory", "Active Directory", 1, False),
+             profile("AD - VPN users", "Active Directory", 2)], description="Windows sign-in, email and VPN"),
+        app("app-hr", "HR Portal", "HR System", "Morgan Lee",
+            [profile("HR Portal - Self service", "HR System", 1), profile("HR Portal - Administration",
+                                                                          "HR System", 3)]),
+        app("app-legacy", "Legacy Finance", "Legacy Finance", "Grace Rossi", [], enabled=False,
+            description="Read-only since the move to SAP"),
+        app("app-sf", "Salesforce", "Salesforce", "", [profile("Salesforce - Sales user", "Salesforce", 2)],
+            center=False),
+        app("app-sap", "SAP Finance", "SAP", "Grace Rossi", [profile("SAP - Finance user", "SAP", 2)]),
+    ]
+
+
+def sample_config_doc():
+    """All the configuration of the fictional tenant in one page: its sources, mappings, lifecycle states and
+    workflows."""
+    from isc_reporter import config_doc, lifecycle_report, mappings_html, source_doc, workflow_doc
+
+    people = sample_lifecycle_report()             # the same profiles and transforms in every area
+    areas = [config_doc.sources_area(source_doc.analyse(sample_source_doc())),
+             config_doc.mappings_area(mappings_html.page_data(people.profiles, people.transforms,
+                                                              origin="demo",
+                                                              policies=people.policies)),
+             config_doc.lifecycle_area(lifecycle_report.analyse(people)),
+             config_doc.workflows_area(workflow_doc.analyse(sample_workflow_doc()))]
+    return config_doc.ConfigDoc("demo", areas)
+
+
 def sample_snapshot():
     """The configuration of the fictional tenant as a snapshot: identity profiles with their lifecycle
     states, transforms, identity attributes, sources with their provisioning policies and account
@@ -1212,9 +1261,11 @@ def sample_role_impact(rng: random.Random, people: list[dict]):
 def run(folder: str) -> list[str]:
     """Write every sample report into *folder*; returns the files written."""
     from isc_reporter import (
+        applications,
         attribute_history,
         attribute_report,
         certification_reports,
+        config_doc,
         externals,
         identity_profiles,
         leavers,
@@ -1328,6 +1379,12 @@ def run(folder: str) -> list[str]:
     out += [writer(base + extension, documented) for extension, writer in (
         (".xlsx", workflow_doc.write_xlsx), (".pdf", workflow_doc.write_pdf),
         (".docx", workflow_doc.write_docx), (".html", workflow_doc.write_html))]
+    out.append(config_doc.write_html(os.path.join(folder, "configuration.html"), sample_config_doc()))
+    listed = applications.build(sample_applications(), origin="demo")
+    base = os.path.join(folder, "applications")
+    out += [report_writers.write_xlsx(listed, base + ".xlsx"),
+            report_writers.write_pdf(listed, base + ".pdf"),
+            *report_writers.write_csv(listed, base + ".csv")]
     taken = snapshot.write(sample_snapshot(), os.path.join(folder, "snapshot"), now=now)
     out.append(os.path.join(taken.folder, snapshot.MANIFEST))
     return out

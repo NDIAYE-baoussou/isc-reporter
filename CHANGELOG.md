@@ -5,6 +5,34 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `applications` (alias `apps`): **the applications with the fields you choose**, in a workbook, a PDF
+  and CSV files. `--columns` takes any field of an application (owner, account source, Request Center
+  and access request settings...), of its access profiles (`accessProfileCount`, `accessProfiles.name`)
+  or any other field the tenant returns, with readable headers; `--list-fields` lists them all.
+  `--expand access-profiles` gives one line per access profile; `--name`, `--filter` and `--group-by`
+  narrow and summarise. The access profiles, one call per application, are read only when needed.
+- `doc` (alias `config-doc`): **all the configuration in one interactive page**, for the engineers:
+  sources, identity attribute mappings and transforms, lifecycle states and roles, workflows, each in a
+  tab, with all their report shows. An overview counts what each area holds and lists every point to
+  check of the tenant, narrowed by area or severity, each opening what it is about. One search covers
+  every source, identity attribute, named transform, identity profile, lifecycle state, role and
+  workflow (`/` to search). Links lead from one area to another (a workflow that names a source opens
+  it, a workflow on a lifecycle state opens the workflow), only to what the page documents, with Back.
+  One HTML file that works offline; `--from` reads a snapshot, `--only` chooses the areas, and an area
+  that cannot be read is left out with the reason. The demo includes it (`configuration.html`).
+- The Word and PDF documentation of `lifecycle` and `source-doc` says each fact once, about half as long:
+  - `lifecycle`: one table of the states per identity profile (what each does, the roles its identities
+    get) instead of a section per state that repeated the transitions and the rules; one table of roles
+    per profile, and no chapter of all the roles; the other objects that use the states apart from the
+    roles. The transform trees, the JSON of the mappings and the criteria as written are in the Excel
+    file only. The *States* sheet has a *Roles* column.
+  - `source-doc`: a short identity card (role, connector, how ISC changes its accounts, owner, health,
+    accounts), no table of the data flow under its map, what depends on a source as one line per type,
+    only the lifecycle states that act on its accounts. The account schema, the correlation as
+    configured and the identifiers are in the Excel file, whose *Sources* sheet now has the *Id*.
+  - The box at the start of a chapter names its warnings and where they are; their details are only in
+    its points to check. The first page counts the warnings of each chapter.
+
 ## [0.9.1] - 2026-12-01
 
 - `lifecycle` stopped while writing its PDF (`LayoutError: ... too large on page`) when a role's

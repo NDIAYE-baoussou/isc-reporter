@@ -24,6 +24,7 @@ next to the `:read` one shown here.
 | `demo`, `types` | no tenant access | none |
 | `env add`, `env test` | any (they only request an access token) | none |
 | `search` | `ORG_ADMIN`, `CERT_ADMIN`, `REPORT_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN` | `sp:search:read` |
+| `applications` | `ORG_ADMIN` | `idn:app-roles:read`; reading the access profiles of an application needs `idn:app-roles:manage` (the only scope its endpoint accepts): without it, they are left out and the report is still written |
 | `campaigns` | `ORG_ADMIN`, `CERT_ADMIN` (also `REPORT_ADMIN` with `--no-summaries` and without `--items`) | `idn:campaign:read`, `idn:campaign-filter:manage` (see below) |
 | `changes` | the user levels of `search` (identity history lists none) | `sp:search:read`, `idn:identity-history:read` |
 | `sources` | `ORG_ADMIN` | `idn:sources:read`, `idn:provisioning-policy:read`, `idn:attr-sync-source-config:read`, `idn:task-management:read`, `idn:accounts:read`, `idn:remote-client:read` (clusters), `idn:service-desk-integration:read` |
@@ -36,6 +37,8 @@ next to the `:read` one shown here.
 | `source-doc --from` | no tenant access (reads exported JSON or a snapshot) | none |
 | `workflow-doc` | `ORG_ADMIN` | `sp:workflow:read` (the workflows and the workflow library), `sp:workflow-execution:read` (their recent runs), `idn:sources:read`, `idn:role-unchecked:read`, `idn:access-profile:read`, `idn:workgroup:read`, `sp:forms:read`, `idn:rule-management-connector:read`, `idn:identity-profile-attribute:read`, `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
 | `workflow-doc --from` | no tenant access (reads exported JSON or a snapshot) | none |
+| `doc` | `ORG_ADMIN` | the scopes of `source-doc`, `mappings`, `lifecycle` and `workflow-doc` (fewer with `--only`); an area whose scopes are missing is left out, the others are written |
+| `doc --from` | no tenant access (reads exported JSON or a snapshot) | none |
 | `transforms` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:transform:read`, `idn:sources:read`, `idn:provisioning-policy:read` |
 | `transforms --from` | no tenant access (reads exported JSON) | none |
 | `migration` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:source-schema:read`, `idn:provisioning-policy:read`, `idn:role-unchecked:read`, `idn:access-profile:read`, `idn:segment:read`, `idn:rule-management-connector:read`, `sp:workflow:read`, `idn:sod-policy:read`, `idn:password-policy:read`, `sp:search:read` |
@@ -94,6 +97,10 @@ workflow names exist, sources, roles, access profiles, governance groups, forms,
 identity profiles and their lifecycle states are read type by type. What cannot be read is listed in the *Settings* and
 *Checks* sheets: the objects of that type are then shown as "not checked", and the rest of the documentation is still
 produced. Secrets in the workflows (passwords, tokens, client secrets, keys in URLs) are hidden before anything is written.
+
+**Objects in `doc`.** Each area is read as its own report reads it (`source-doc`, `mappings`, `lifecycle`,
+`workflow-doc`), one after the other: what several of them use (identity profiles, transforms, sources) is
+read again by each. On a large tenant, take a snapshot and run `doc --from` on it.
 
 **Objects in `lifecycle`.** Lifecycle states are read profile by profile, and provisioning policies
 source by source; roles, segments, workflows and connector rules are read type by type. What cannot be
@@ -154,6 +161,8 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
 | `GET /form-definitions/v1` | `workflow-doc` | `sp:forms:read` | `ORG_ADMIN` |
 | `GET /sod-policies/v1` | `migration`, `snapshot` | `idn:sod-policy:read` | `ORG_ADMIN`, `SOD_POLICY_ADMIN` |
 | `GET /workgroups/v1` | `workflow-doc`, `snapshot` | `idn:workgroup:read` | `ORG_ADMIN` |
+| `GET /source-apps/v1/all` | `applications` | `idn:app-roles:read` | `ORG_ADMIN` |
+| `GET /source-apps/v1/{id}/access-profiles` | `applications` (when access profile fields are chosen, or with `--expand access-profiles`) | `idn:app-roles:manage` | not stated |
 | `GET /password-policies/v1` | `migration`, `snapshot` | `idn:password-policy:read` | not stated |
 | `GET /accounts/v1` | `analyze-before-sync`, `externals`, `role-impact` (account criteria), `sources` (counts only, with `count=true`) | `idn:accounts:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `HELPDESK` |
 | `GET /non-employee-sources/v1` | `externals` | `idn:nelm:read` | `ORG_ADMIN` |

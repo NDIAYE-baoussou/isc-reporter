@@ -1126,6 +1126,17 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     return false;
   }
 
+  // In the page of all the configuration: an identity attribute of a profile, or a named transform.
+  UI.onOpen(function (target) {
+    if (target.attribute) {
+      var found = attributes[target.attribute[0] + "\u0000" + target.attribute[1]];
+      if (found) { setTab("attributes"); openAttribute(found); }
+    } else if (target.transform) {
+      if (graph.nodes["t:" + target.transform]) focusNode("t:" + target.transform, true);
+      else if (transforms[target.transform]) openTransform(transforms[target.transform]);
+    }
+  });
+
   renderHeader();
   renderList();
   renderSummary();
