@@ -118,9 +118,10 @@ def test_what_uses_the_states():
     assert sets["How"].endswith("(by its id)") and sets["Enabled"] == "no"
     assert not [key for key in rows if key[3] == "Unrelated"]                        # "Active Directory"
     assert ("Employees", "leave", report.STEP, "Search") in rows
-    assert "get the role" in rows[("Employees", "active", report.ROLE, "Staff")]["How"]
+    assert "gets the role" in rows[("Employees", "active", report.ROLE, "Staff")]["How"]
     assert rows[("Employees", "leave", report.ROLE, "Staff")]["How"] == \
-        "identities in this state do not match the criteria"
+        "the criteria leave this state out: identities in it do not get the role"
+    assert ("Employees", "inactive", report.ROLE, "Staff") not in rows               # neither given nor named
     assert ("Contractors", "active", report.ROLE, "Staff") in rows
     assert ("Employees", "inactive", report.SEGMENT, "Leavers") in rows
     assert ("Employees", "inactive", report.MAPPING, "isLeaver") in rows
@@ -130,6 +131,54 @@ def test_what_uses_the_states():
     assert policy["Where"] == "field 'userAccountControl'"
     assert ("Employees", "leave", report.RULE, "AD Before") in rows
     assert not [key for key in rows if key[3] == "Other"]                            # not about the state
+
+
+def test_a_role_on_several_lifecycle_states():
+    def on(operation, value):
+        return {"operation": operation, "stringValue": value, "key": KEY}
+
+    department = {"type": "IDENTITY", "property": "attribute.department"}
+    roles = [{"name": "Desk", "enabled": True, "membership": {"criteria": {"operation": "OR", "children": [
+                 on("EQUALS", "active"), on("EQUALS", "leave")]}}},
+             {"name": "Not gone", "enabled": True, "membership": {"criteria": on("NOT_EQUALS", "inactive")}},
+             {"name": "Finance", "enabled": False, "membership": {"criteria": {"operation": "AND",
+                                                                               "children": [
+                 {"operation": "EQUALS", "stringValue": "Finance", "key": department},
+                 on("STARTS_WITH", "act")]}}}]
+    result = report.analyse(data(objects=criteria.Objects(roles, [])))
+    rows = {row["Role"]: row for row in report.role_rows(result)}
+    assert rows["Desk"]["Gets it in"] == "Employees: Active, Leave\nContractors: Active"
+    assert rows["Desk"]["Identity profiles"] == "Employees, Contractors"
+    assert rows["Desk"]["Criteria"] == "lifecycle state is 'active' or lifecycle state is 'leave'"
+    assert rows["Not gone"]["Gets it in"] == "Employees: Active, Leave\nContractors: Active"  # all but one
+    assert rows["Not gone"]["Left out"] == "Employees: Inactive"
+    finance = rows["Finance"]
+    assert finance["Gets it in"] == "" and finance["Enabled"] == "no"
+    assert finance["With its other conditions in"] == "Employees: Active\nContractors: Active"
+    assert finance["Criteria"] == "department is 'Finance' and lifecycle state starts with 'act'"
+    assert list(rows) == ["Desk", "Not gone", "Finance"]                         # disabled last
+    usages = {(u["Identity profile"], u["Lifecycle state"], u["Object"]) for u in result.usages}
+    assert {("Employees", "active", "Desk"), ("Employees", "leave", "Desk"), ("Contractors", "active",
+                                                                              "Desk"),
+            ("Employees", "leave", "Not gone"), ("Employees", "inactive", "Not gone")} <= usages
+    assert ("Employees", "inactive", "Desk") not in usages
+    assert report.roles_of_state(result, "Employees", "leave") == ["Desk (always)", "Not gone (always)"]
+    contractors = {row["Role"]: row for row in report.role_rows(result, "Contractors")}
+    assert contractors["Desk"]["Gets it in"] == "Active" and contractors["Not gone"]["Left out"] == ""
+
+
+def test_criteria_in_words():
+    ad = {"type": "ENTITLEMENT", "sourceId": "ad", "property": "attribute.memberOf"}
+    node = {"operation": "AND", "children": [
+        {"operation": "NOT_EQUALS", "stringValue": "x", "key": {"type": "IDENTITY",
+                                                                "property": "attribute.jobCode"}},
+        {"operation": "OR", "children": [
+            {"operation": "CONTAINS", "stringValue": "Admins", "key": ad},
+            {"operation": "EQUALS", "stringValue": "1", "key": {**ad, "type": "ACCOUNT",
+                                                                "property": "attribute.flag"}}]}]}
+    assert criteria.criteria_words(node, {"ad": "AD"}) == (
+        "job code is not 'x' and (the entitlement memberOf on AD contains 'Admins' or the account attribute "
+        "flag on AD is '1')")
 
 
 def test_the_map_and_its_checks():
@@ -220,7 +269,8 @@ def test_cli_from_a_snapshot_of_the_demo(tmp_path):
         if style is not None and style.get(f"{w}val").startswith("Heading"):
             text = "".join(t.text for t in paragraph.iter(f"{w}t"))
             headings.setdefault(style.get(f"{w}val"), []).append(text)
-    assert headings["Heading1"] == ["About this document", "Employees", "Contractors", "Across the profiles"]
+    assert headings["Heading1"] == ["About this document", "Employees", "Contractors",
+                                    "Roles and the lifecycle states", "Across the profiles"]
     assert headings["Heading2"].count("Lifecycle map") == 2 and len(media) == 2         # a map per profile
     assert "Prehire (prehire)" in headings["Heading3"]
     assert all(name.endswith(".emf") for name in media)

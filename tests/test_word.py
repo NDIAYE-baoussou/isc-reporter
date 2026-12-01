@@ -92,3 +92,90 @@ def test_a_word_document(tmp_path):
     assert int(extent.get("cx")) <= word.TEXT_WIDTH / word.TWIPS_PER_POINT * word.EMU_PER_POINT + 1
     section = body.find(f"{W}sectPr/{W}pgSz")
     assert section.get(f"{W}orient") == "landscape"
+
+
+def test_boxes_and_tones(tmp_path):
+    document = word.Document("Report")
+    document.callout("At a glance", ["3 profiles."], [[word.Run("Check. ", bold=True), "details"]],
+                     tone="warn",
+                     notes=["And 2 more."])
+    document.review([], 2)
+    document.table(["Severity", "Count", "Id"], [["Warning", "3", "a-1"], ["Info", "0", "b-2"]],
+                   fills={"Severity": word.SEVERITY}, mono={"Id"}, alert={"Count"}, caption="Checks")
+    document.properties([("Enabled", "no"), ("Note", "x")], tones={"Enabled": "off"})
+    document.code('{"a": 1}', "Definition (JSON)")
+    with zipfile.ZipFile(document.save(str(tmp_path / "boxes.docx"))) as package:
+        body = ElementTree.fromstring(package.read("word/document.xml")).find(f"{W}body")
+
+    def text(node):
+        return "".join(t.text or "" for t in node.iter(f"{W}t"))
+
+    def left(table):
+        return table.find(f"{W}tblPr/{W}tblBorders/{W}left")
+
+    children = list(body)
+    tables = body.findall(f"{W}tbl")
+    callout, review, checks, properties, box = tables
+    assert (left(callout).get(f"{W}sz"), left(callout).get(f"{W}color")) == ("24", word.TONES["warn"][1])
+    assert callout.find(f"{W}tr/{W}trPr/{W}cantSplit") is not None                    # kept on one page
+    assert text(callout) == "At a glance3 profiles.• Check. detailsAnd 2 more."
+    assert text(review).startswith("Nothing needs a review") and "2 point(s) of information" in text(review)
+    assert left(review).get(f"{W}color") == word.TONES["ok"][1]
+    caption = children[children.index(checks) - 1]                                   # kept with its table
+    assert text(caption) == "Checks" and caption.find(f"{W}pPr/{W}keepNext") is not None
+    header, first, second = checks.findall(f"{W}tr")
+    assert header.find(f"{W}trPr/{W}tblHeader") is not None
+    assert all(row.find(f"{W}trPr/{W}cantSplit") is not None for row in (header, first, second))
+
+    def look(row, column):
+        cell = row.findall(f"{W}tc")[column]
+        shading, run = cell.find(f"{W}tcPr/{W}shd"), cell.find(f".//{W}rPr")
+        return (shading.get(f"{W}fill") if shading is not None else "",
+                run.find(f"{W}color").get(f"{W}val") if run is not None and run.find(f"{W}color") is not None
+                else "", run.find(f"{W}rFonts").get(f"{W}ascii") if run is not None and
+                run.find(f"{W}rFonts") is not None else "")
+    assert look(first, 0)[:2] == word.TONES["warn"] and look(second, 0)[:2] == word.TONES["info"]
+    assert look(first, 1)[:2] == word.TONES["warn"] and look(second, 1)[0] != word.TONES["warn"][0]
+    assert look(first, 2)[2] == word.MONO                                                # a technical value
+    assert look(properties.findall(f"{W}tr")[0], 1)[:2] == word.TONES["off"]
+    label = children[children.index(box) - 1]
+    assert text(label) == "Definition (JSON)" and label.find(f"{W}pPr/{W}keepNext") is not None
+    assert box.find(f"{W}tr/{W}trPr/{W}cantSplit") is None                             # a long one may break
+    assert {p.find(f"{W}pPr/{W}pStyle").get(f"{W}val") for p in box.iter(f"{W}p")} == {"Code"}
+
+
+def test_the_word_reports_put_plain_words_first(tmp_path):
+    from isc_reporter import demo, lifecycle_report, source_doc, workflow_doc
+
+    reports = {"lifecycle": (lifecycle_report, demo.sample_lifecycle_report()),
+               "sources": (source_doc, demo.sample_source_doc()),
+               "workflows": (workflow_doc, demo.sample_workflow_doc())}
+    for name, (module, data) in reports.items():
+        path = module.write_docx(str(tmp_path / f"{name}.docx"), module.analyse(data))
+        with zipfile.ZipFile(path) as package:
+            body = ElementTree.fromstring(package.read("word/document.xml")).find(f"{W}body")
+        heading, technical, chapters, opened = "", False, 0, []
+        for index, node in enumerate(body):
+            style = node.find(f"{W}pPr/{W}pStyle") if node.tag == f"{W}p" else None
+            style = style.get(f"{W}val") if style is not None else ""
+            text = "".join(t.text or "" for t in node.iter(f"{W}t"))
+            if style == "TOCHeading":                                          # the summary box first
+                tables = [n for n in body[:index] if n.tag == f"{W}tbl"]
+                assert len(tables) == 1, name
+                assert tables[0].find(f"{W}tblPr/{W}tblBorders/{W}left").get(f"{W}sz") == "24", name
+            if style.startswith("Heading"):
+                heading, technical = text, text == "Technical details" or (technical and style == "Heading3")
+                if style == "Heading1":
+                    chapters += 1
+                    following = ("".join(t.text or "" for t in n.iter(f"{W}t")) for n in body[index + 1:]
+                                 if n.tag == f"{W}p")
+                    opened.append(next((line for line in following if line), ""))
+            if node.tag == f"{W}tbl":
+                styles = {p.find(f"{W}pPr/{W}pStyle").get(f"{W}val") for p in node.iter(f"{W}p")
+                          if p.find(f"{W}pPr/{W}pStyle") is not None}
+                if "Code" in styles:
+                    assert technical, (name, heading)                              # code only at the end
+                elif node.find(f"{W}tr/{W}trPr/{W}tblHeader") is not None:
+                    assert all(r.find(f"{W}trPr/{W}cantSplit") is not None for r in node.findall(f"{W}tr"))
+        in_short = [text for text in opened if text.startswith("In short.")]
+        assert len(in_short) >= chapters - 2, (name, opened)                        # but "About" and "Across"

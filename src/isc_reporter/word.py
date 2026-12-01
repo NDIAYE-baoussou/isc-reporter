@@ -1,5 +1,9 @@
 """Word documents (.docx), written without any library: headings, paragraphs, bullets, tables, pictures,
-a table of contents and numbered pages.
+callout boxes, boxes of technical details, a table of contents and numbered pages.
+
+Headings stay with what follows them and each Heading 1 starts a page; the header row of a table repeats
+on each page and no row is split; cells, values and boxes take a tone (:data:`TONES`) that says what they
+mean: a warning, information, good news, a missing object, something switched off.
 
 A .docx file is a ZIP of XML parts (Office Open XML, ISO/IEC 29500). :class:`Document` keeps the body as
 XML and writes the parts Word needs around it: the styles (so that the headings feed the table of
@@ -31,6 +35,14 @@ TEXT_WIDTH = PAGE_WIDTH - 2 * MARGIN                       # twips
 EMU_PER_POINT, TWIPS_PER_POINT = 12700, 20
 DARK, MUTED, BAND, LINE = "263238", "607D8B", "F5F7FA", "CFD8DC"
 FONT, MONO = "Calibri", "Consolas"
+#: The meaning of a cell or a box, by its colours: (background, text). A table's *fills* and a callout's
+#: *tone* take these names; a fill can still be a plain background colour.
+TONES = {"warn": ("FDECEA", "B3261E"), "info": ("E8F0FE", "0B57D0"), "ok": ("E6F4EA", "146C2E"),
+         "amber": ("FFF3E0", "8C4A00"), "off": ("EEF1F4", "5F6B76")}
+#: Usual fills: the severity of a check, a yes that is good news, a missing object.
+SEVERITY = {"Warning": "warn", "Info": "info"}
+YES_NO = {"yes": "ok", "no": "off"}
+EXISTS = {"yes": "ok", "no": "warn", "not checked": "off"}
 
 
 def clean(text) -> str:
@@ -110,10 +122,70 @@ class Document:
         self.body.append(f'<w:p><w:pPr><w:pStyle w:val="ListBullet"/><w:numPr><w:ilvl w:val="0"/>'
                          f'<w:numId w:val="1"/></w:numPr></w:pPr>{_runs(parts)}</w:p>')
 
-    def code(self, text: str) -> None:
-        """Monospaced lines, such as a drawn tree."""
-        for line in clean(text).split("\n"):
-            self.paragraph(Run(line), style="Code")
+    def code(self, text: str, label: str = "") -> None:
+        """Technical details (a drawn tree, a JSON definition, an expression) in a bordered monospaced box,
+        after *label*. The box may run over a page: a long definition does."""
+        if label:
+            self.paragraph(Run(label, bold=True, colour=MUTED, size=9), style="BoxLabel", keep_next=True)
+        lines = "".join(f'<w:p><w:pPr><w:pStyle w:val="Code"/></w:pPr>{Run(line).xml()}</w:p>'
+                        for line in clean(text).split("\n"))
+        self._box(lines, BAND, {side: (LINE, 4) for side in ("top", "left", "bottom", "right")}, split=True)
+        self.paragraph("", style="Spacer")
+
+    def callout(self, title: str, paragraphs=(), bullets=(), tone: str = "info", notes=()) -> None:
+        """A box that stands out, kept on one page: a bar of the colour of *tone* on its left, a light
+        background, *title* in bold, then *paragraphs*, *bullets* and *notes* in grey (each a text, a
+        :class:`Run` or a list of them)."""
+        background, ink = TONES[tone]
+        spacing = '<w:spacing w:before="20" w:after="40"/>'
+
+        def line(parts, bullet: bool = False, note: bool = False) -> str:
+            parts = list(parts) if isinstance(parts, (list, tuple)) else [parts]
+            if note:
+                parts = [Run(p.text if isinstance(p, Run) else str(p), italic=True,
+                             colour=MUTED) for p in parts]
+            indent = '<w:ind w:left="260" w:hanging="200"/>' if bullet else ""
+            mark = Run("• ", bold=True, colour=ink).xml() if bullet else ""
+            return (f'<w:p><w:pPr><w:pStyle w:val="TableText"/><w:keepNext/>{spacing}{indent}</w:pPr>'
+                    f"{mark}{_runs(parts)}</w:p>")
+
+        heading = (f'<w:p><w:pPr><w:pStyle w:val="TableText"/><w:keepNext/>{spacing}</w:pPr>'
+                   f"{Run(title, bold=True, colour=ink, size=11).xml()}</w:p>")
+        body = (heading + "".join(line(p) for p in paragraphs) + "".join(line(b, True) for b in bullets)
+                + "".join(line(n, note=True) for n in notes))
+        self._box(body, background, {"left": (ink, 24)}, margin=140)
+        self.paragraph("", style="Spacer")
+
+    def review(self, warnings: list[tuple[str, str]], information: int = 0, limit: int = 6) -> None:
+        """What needs a review, in a callout: each warning as *(what, details)*, at most *limit* of them, and
+        how many points of information there are besides; or that nothing does."""
+        info = [f"Also {information} point(s) of information, in the points to check."] if information else []
+        if not warnings:
+            self.callout("Nothing needs a review", ["No warning: nothing looks wrong in what was read."],
+                         tone="ok", notes=info)
+            return
+        more = len(warnings) - limit
+        self.callout(f"To review: {len(warnings)} warning(s)",
+                     bullets=[[Run(what + ". ", bold=True), details] for what, details in warnings[:limit]],
+                     tone="warn",
+                     notes=([f"And {more} more, in the points to check."] if more > 0 else []) + info)
+
+    def _box(self, content: str, fill: str, borders: dict[str, tuple[str, int]], margin: int = 100,
+             split: bool = False) -> None:
+        """A table of one cell across the page, holding *content* (paragraphs)."""
+        lines = "".join(f'<w:{side} w:val="{"single" if side in borders else "nil"}" '
+                        f'w:sz="{borders.get(side, ("", 0))[1]}" w:space="0" '
+                        f'w:color="{borders.get(side, ("auto", 0))[0] or "auto"}"/>'
+                        for side in ("top", "left", "bottom", "right"))
+        row = "" if split else "<w:trPr><w:cantSplit/></w:trPr>"
+        self.body.append(
+            f'<w:tbl><w:tblPr><w:tblW w:w="{TEXT_WIDTH}" w:type="dxa"/><w:tblBorders>{lines}</w:tblBorders>'
+            f'<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="{margin // 2}" w:type="dxa"/>'
+            f'<w:left w:w="{margin}" w:type="dxa"/><w:bottom w:w="{margin // 2}" w:type="dxa"/>'
+            f'<w:right w:w="{margin}" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0000"/></w:tblPr>'
+            f'<w:tblGrid><w:gridCol w:w="{TEXT_WIDTH}"/></w:tblGrid><w:tr>{row}<w:tc><w:tcPr>'
+            f'<w:tcW w:w="{TEXT_WIDTH}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
+            f"</w:tcPr>{content}</w:tc></w:tr></w:tbl>")
 
     def page_break(self) -> None:
         self.body.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
@@ -129,9 +201,17 @@ class Document:
             '<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>')
 
     def table(self, headers: list[str], rows: list[list], widths: list[float] | None = None,
-              fills: dict[str, dict[str, str]] | None = None, keys: bool = False) -> None:
-        """A table across the page. *widths* are relative; *fills* gives, per column, the background of a
-        cell by its value; with *keys*, the first column is a column of labels (no header row)."""
+              fills: dict[str, dict[str, str]] | None = None, keys: bool = False, mono: set | None = None,
+              caption: str = "", tones: dict[str, str] | None = None, alert: set | None = None) -> None:
+        """A table across the page; its header row repeats on each page and no row is split. *widths* are
+        relative; *fills* gives, per column, the look of a cell by its value: a name of :data:`TONES` (a
+        coloured background and bold text of the same hue) or a background colour; *mono* names the
+        columns of technical values, shown in a monospaced font; in the columns of *alert* (counts of
+        warnings, failures), a number above zero is a warning. With *keys*, the first column is a column
+        of labels (no header row), and *tones* gives the tone of a value by its label. *caption*, in bold
+        above the table, stays on its page."""
+        if caption:
+            self.paragraph(Run(caption, bold=True, colour=DARK), keep_next=True)
         count = len(headers) if headers else len(rows[0]) if rows else 1
         widths = widths or [1.0] * count
         total = sum(widths)
@@ -150,35 +230,49 @@ class Document:
         if headers and not keys:
             cells = "".join(self._cell(header, width, DARK, Run(header, bold=True, colour="FFFFFF"))
                             for header, width in zip(headers, grid, strict=True))
-            out.append(f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{cells}</w:tr>")
+            out.append(f"<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>{cells}</w:tr>")
         for index, row in enumerate(rows):
             cells = []
             row = list(row)[:count] + [""] * (count - len(row))
             for column, (value, width) in enumerate(zip(row, grid, strict=True)):
                 text = "" if value is None else str(value)
-                fill = (fills or {}).get(headers[column] if headers else "", {}).get(text, "")
+                name = headers[column] if headers else ""
+                fill = (fills or {}).get(name, {}).get(text, "")
+                if alert and name in alert and text.isdigit() and int(text) > 0:
+                    fill = "warn"
                 if keys and column == 0:
                     cells.append(self._cell(text, width, BAND, Run(text, bold=True, colour=DARK)))
+                elif keys and (tones or {}).get(str(row[0])):
+                    cells.append(self._cell(text, width, tones[str(row[0])]))
                 else:
-                    cells.append(self._cell(text, width, fill or ("" if keys or index % 2 == 0 else BAND)))
+                    font = MONO if mono and name in mono else ""
+                    cells.append(self._cell(text, width, fill or ("" if keys or index % 2 == 0 else BAND),
+                                            Run("", font=font) if font else None))
             out.append(f"<w:tr><w:trPr><w:cantSplit/></w:trPr>{''.join(cells)}</w:tr>")
         out.append("</w:tbl>")
         self.body.append("".join(out))
         self.paragraph("", style="Spacer")
 
-    def properties(self, pairs: list[tuple[str, object]]) -> None:
-        """A two-column table of labels and values; empty values are left out."""
+    def properties(self, pairs: list[tuple[str, object]], tones: dict[str, str] | None = None,
+                   caption: str = "") -> None:
+        """A two-column table of labels and values; empty values are left out. *tones* gives the tone
+        (:data:`TONES`) of a value by its label."""
         rows = [[label, value] for label, value in pairs if value not in (None, "", [])]
         if rows:
-            self.table(["", ""], rows, [1, 3.2], keys=True)
+            self.table(["", ""], rows, [1, 3.2], keys=True, tones=tones, caption=caption)
 
     @staticmethod
     def _cell(text: str, width: int, fill: str = "", run: Run | None = None) -> str:
+        """A cell; *fill* is a name of :data:`TONES` or a background colour."""
+        if fill in TONES:
+            fill, ink = TONES[fill]
+            run = Run("", True, False, ink, 0, run.font if run else "")
         shading = f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>' if fill else ""
         lines = clean(text).split("\n") or [""]
         paragraphs = "".join(
             '<w:p><w:pPr><w:pStyle w:val="TableText"/></w:pPr>'
-            + (Run(line, run.bold, run.italic, run.colour).xml() if run else Run(line).xml()) + "</w:p>"
+            + (Run(line, run.bold, run.italic, run.colour, run.size or (8.5 if run.font == MONO else 0),
+                   run.font).xml() if run else Run(line).xml()) + "</w:p>"
             for line in lines)
         return f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{shading}</w:tcPr>{paragraphs}</w:tc>'
 
@@ -354,8 +448,10 @@ _STYLES = (
              _font(FONT, 4))
     + _style("Note", "Note", "", _font(FONT, 9.5, MUTED, italic=True))
     + _style("Figure", "Figure", '<w:keepNext/><w:spacing w:before="60" w:after="120"/>')
-    + _style("Code", "Code", f'<w:shd w:val="clear" w:color="auto" w:fill="{BAND}"/>'
-             '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>', _font(MONO, 8.5, DARK))
+    + _style("Code", "Code", '<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>',
+             _font(MONO, 8.5, DARK))
+    + _style("BoxLabel", "Box Label", '<w:keepNext/><w:spacing w:before="120" w:after="40"/>',
+             _font(FONT, 9, MUTED, bold=True))
     + _style("ListBullet", "List Bullet", '<w:spacing w:after="60"/><w:ind w:left="360" w:hanging="360"/>')
     + _style("Footer", "footer", f'<w:tabs><w:tab w:val="right" w:pos="{TEXT_WIDTH}"/></w:tabs>'
              '<w:spacing w:after="0"/>', _font(FONT, 8.5, MUTED))

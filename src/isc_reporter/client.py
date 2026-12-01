@@ -58,6 +58,10 @@ class Isc:
         return self._api("ConnectorRuleManagementApi")
 
     @property
+    def custom_forms(self):
+        return self._api("CustomFormsApi")
+
+    @property
     def dimensions(self):
         return self._api("DimensionsApi")
 

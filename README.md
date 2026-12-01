@@ -28,8 +28,9 @@ have reviewed.
   where else it is used (transforms, provisioning policies), how the named transforms depend on
   each other, a map of the lifecycle states of each identity profile with what moves an identity
   from one to another, the documentation of every source with where its data comes from and goes,
-  what is broken, risky or repeated in the transforms with optimized drafts, and checks for likely
-  mistakes. *For ISC engineers and architects.*
+  the documentation of every workflow with a map of its steps in plain words, what is broken, risky
+  or repeated in the transforms with optimized drafts, and checks for likely mistakes. *For ISC
+  engineers and architects.*
 - **Change safely.** Before replacing a source, enabling attribute synchronization or enabling a
   role, see what would be impacted, updated or provisioned, with draft JSON to review. *For
   implementation teams and consultants.*
@@ -50,6 +51,7 @@ have reviewed.
 | `changes` | Identity attribute changes **with old and new values** over a period (e.g. department and manager changes of the last 30 days), which ISC search cannot show. | xlsx, pdf, csv | Beta |
 | `sources` | Status and capabilities of every source: health and virtual appliance cluster, **how ISC provisions it** (its connector, a service desk integration or manual work items), features (provisioning, enable / disable, passwords, unlock...), provisioning policies, account correlation, attribute synchronization, aggregation schedule and last aggregation, accounts and uncorrelated accounts, with checks. | xlsx, pdf, csv | Experimental |
 | `source-doc` | Documentation of the sources: what each one is and how it is connected, its account schema (what reads and writes each attribute), **the identity attributes it feeds and what ISC writes to it** (each provisioning policy field in plain words, with where its value comes from), correlation, what the lifecycle states do to its accounts, its access profiles, and **everything that depends on it**; a **map of all the sources** (who creates and feeds the identities, where ISC writes) and the **data flow of each source**; with checks. | xlsx, pdf, docx (Word), interactive html | Experimental |
+| `workflow-doc` | Documentation of the workflows: what starts each one (its event and filter, schedule or API call, in words), **a flow map of its steps** from the trigger to the end, each step in plain words with its inputs (`$.getIdentity.attributes.department` reads *attributes.department of step 'Get Identity'*), the data it reads, **what it changes or sends** (accounts, access, emails, calls to other systems, forms), **the objects it names and whether they exist**, its recent runs; a **map of all the workflows** (what starts them, what they act on); with checks. Secrets are never shown. | xlsx, pdf, docx (Word), interactive html | Experimental |
 | `mappings` | How every identity attribute is built, profile by profile: source, account attribute, transforms, a plain-language explanation, where else the attribute is used, and checks for likely mistakes; how the named transforms depend on each other, as trees and as an interactive map; what each lifecycle state provisions, source by source. | xlsx, pdf, interactive html | Beta |
 | `lifecycle` | Documentation of the lifecycle states of each identity profile: **a map of the states with the condition of every transition** (*HR.endDate is reached*, *HR.status becomes 'LEAVE'*), read from the `cloudLifecycleState` mapping; the mapping as ordered rules; what each state does (accounts, access profiles, notifications); **everything that uses the states**: workflows that run on a change of state or set one, role and dimension criteria, segments, identity attributes, transforms, provisioning policies, connector rules; with checks. | xlsx, pdf, docx (Word), interactive html | Experimental |
 | `attribute` | A detailed report on one identity attribute or a list of them (`iscr attribute department endDate`): how each identity profile computes it (source, transforms, plain explanation, transform tree), **everything that uses it** (other mappings, transforms, provisioning policies, role and dimension criteria, segments, correlation, workflows), and **the quality of its values** over the identities: fill rate by profile, distinct values, variants of the same value, placeholders, rare values, duplicates, dates that cannot be read, invalid e-mail addresses, values that are not a lifecycle state. | xlsx, pdf, csv | Experimental |
@@ -68,6 +70,14 @@ have reviewed.
 **Experimental**: new; its results rest on assumptions still to be confirmed on real tenants, and
 may change. A command becomes **Stable** once it has been used on several real tenants without
 open issues.
+
+The interactive pages of `mappings`, `lifecycle`, `source-doc` and `workflow-doc` work in any
+browser, without internet access, and read the same way. A summary bar at the top counts the
+warnings, the information and what is shown; a click on a count opens what it counts, and in
+`mappings` it narrows the list to the transforms not found, not used or in a circular dependency.
+The checks can be narrowed to the warnings. Warnings, statuses (enabled, disabled, not found) and
+severities are coloured pills; the details panel is in sections (overview, logic, relationships,
+points to check); long cells fold behind *Show all*; JSON definitions have a *Copy* button.
 
 ## Quick start
 
@@ -163,8 +173,8 @@ option.
   every call to an audit file. Give it its own environment and token, the only one with delete
   rights; the token of `iscr` can stay read-only.
 - **Offline where it can be.** `demo`, `mappings --from`, `lifecycle --from`, `source-doc --from`,
-  `transforms --from` and `migration --from` use fictional data, exported JSON files or a
-  snapshot, and never connect.
+  `workflow-doc --from`, `transforms --from` and `migration --from` use fictional data, exported
+  JSON files or a snapshot, and never connect.
 - **Least privilege.** [docs/permissions.md](https://github.com/NDIAYE-baoussou/isc-reporter/blob/main/docs/permissions.md)
   lists the endpoints, scopes and user levels each command needs, so the token can have no more
   than that.
@@ -321,6 +331,60 @@ Sheets: *Dashboard*, *Source map*, *Sources*, *Schema*, *Data in*, *Data out*, *
 `--from`, the live status (health, accounts, aggregations, attribute synchronization) is not
 available: the rest of the documentation is the same.
 
+`source-doc.docx` is written for readers who do not configure ISC: an *At a glance* box of the
+figures and the warnings on its first page, and in each chapter a plain summary (*SAP is a system ISC
+changes through its connector. ISC writes 5 account attributes to it...*), a box of what needs a review, the
+correlation in words (*an account belongs to the identity whose uid is the same as its employeeID*),
+and its *Technical details* last: identifiers, the account schema and the correlation as configured.
+
+### Workflow documentation
+
+```bash
+isc-reporter workflow-doc                                # every workflow
+isc-reporter workflow-doc --workflow "Leaver*" --workflow "Mover*"
+isc-reporter workflow-doc --from config-history/prod     # offline, from a snapshot or exported JSON
+```
+
+The documentation of the workflows, rebuilt from their configuration, to keep, review or hand over.
+It reads only; `--format` chooses the files (`xlsx pdf docx html` by default).
+
+- **The workflow landscape.** One map of the tenant: on the left, what starts the workflows (each
+  event, a schedule, a call to their API); in the middle, the workflows (dashed: disabled); on the
+  right, what they act on: the accounts of each source, access, identities, emails, each other
+  system they call, forms and approvals. Each numbered arrow says what the workflow does there.
+- **The flow of each workflow**, from top to bottom: its trigger, then its steps in order, with
+  the branches of its conditions numbered and explained (*attributes.department of step 'Get
+  Identity' is 'Finance'*, *otherwise*), the steps of its loops after *for each item*, the steps
+  nothing leads to dashed, and a step that does not exist in pink.
+- **For each workflow**: its card (owner, enabled, runs and failures, last run, created and
+  modified), **what starts it** (the event in the words the tenant gives it, its filter in words,
+  its schedule or its OAuth client), **each step** in the order of the flow with what it does, its
+  inputs in words and what comes next, **the data it reads**, **what it changes or sends**, **the
+  objects it names** (sources, identity attributes, lifecycle states, roles, access profiles,
+  forms, governance groups, identities) with whether they exist, its recent runs, and its JSON
+  definition in the page.
+- **Checks**: a step that does not exist or that nothing leads to, a condition without a default
+  branch, a step after which nothing comes, a trigger on every change of every identity attribute
+  without a filter, a call in clear text (`http://`) or without authentication, a secret in a URL,
+  an object it names that does not exist, a workflow that fails often or whose last run failed,
+  that never ran, without owner, or disabled.
+- **Secrets are never shown**: passwords, tokens, client secrets, authorization and key headers,
+  and keys in URLs are hidden before anything is written, in every file; the report says how many.
+
+Sheets: *Dashboard*, *Workflows*, *Steps*, *Branches*, *Reads*, *Acts on*, *Depends on*, *Runs*,
+*Flows*, *Checks* and *Settings*. The PDF and `workflow-doc.docx` have the landscape, then a
+chapter per workflow with its flow; in `workflow-doc.html`, click a workflow on the landscape to
+open it, a step for its inputs, or a line of the *Steps* tab. On a tenant, actions and triggers are
+named as in its workflow library; with `--from`, they are named from their ids, and the runs are
+not available.
+
+`workflow-doc.docx` puts plain words first, as `source-doc.docx` does: an *At a glance* box, and in
+each chapter a summary (*This workflow runs when this happens: Identity Attributes Changed, only when
+lifecycle state changes to 'terminated'. It has 4 steps. It changes accounts on Active Directory and
+calls servicenow.example.com.*), what needs a review, then the steps as what each one does. The
+inputs of the steps, the filter of the trigger as written and the identifiers are its *Technical
+details*, last.
+
 ### Identity attribute mappings
 
 ![Identity attribute mappings](https://raw.githubusercontent.com/NDIAYE-baoussou/isc-reporter/main/docs/images/profiles.png)
@@ -471,26 +535,39 @@ the states. It reads only; `--format` chooses the files (`xlsx pdf docx html` by
   criteria (members get or lose the role), segments, identity attributes computed from the state,
   transforms, provisioning policies that write it to a target system, and connector rules whose code
   names it. A state is recognised when written as a whole value: between quotes, or after `:` or `=`.
+- **Roles across the states.** A role whose criteria read the lifecycle state is listed with every
+  state its criteria select, profile by profile, not only the states they name: *lifecycle state is
+  not 'terminated'* selects all the others, *is 'active' or 'gardenLeave'* both, *starts with 'act'*
+  every state that does. For each state, its members get the role *always*, *with its other
+  conditions* (a department, for example), or the criteria *leave it out*; the criteria are also
+  written in plain words (*department is 'Finance' and lifecycle state is 'active'*). Each state lists
+  the roles its identities get.
 - **Checks.** A value the mapping gives that is not a state of the profile, or a disabled state;
   identities left without a state; enabled states the mapping never gives; dates compared with today
   without `requiresPeriodicRefresh`; leaver states that remove nothing; inactive states that grant
   access; workflows or criteria on a state no profile has; a workflow on a transition the mapping
   never makes; sources and access profiles that no longer exist.
 
-Sheets: *Dashboard*, *Lifecycle map*, *States*, *How it is given*, *Transitions*, *Used by*, *By
-source*, *Mappings*, *Checks* and *Settings*. In `lifecycle.html`, click a state to light up its
+Sheets: *Dashboard*, *Lifecycle map*, *States*, *How it is given*, *Transitions*, *Used by*, *Roles*,
+*By source*, *Mappings*, *Checks* and *Settings*. In `lifecycle.html`, click a state to light up its
 transitions and see what it does, where it is used and its checks, or a number for the condition of
 a transition; show only the transitions on a date or on a data change, and save the map as an SVG
 image for a design document. It works in any browser, without internet access.
 
-`lifecycle.docx` is the same documentation as a Word document to edit, complete and hand over: an
-introduction on how to read it, a summary of the profiles, then a chapter per identity profile with
-its map (a vector picture, sharp when zoomed or printed), the transitions, the rules that give the
-state and the transform tree, each state in detail (when it is given, where it comes from and leads
-to, what it does, the workflows on it and what uses it), where the states are used and the points
-to check. The headings feed the table of contents, which Word fills in when it opens the document
-(it asks to update the fields), and the navigation pane. The file is written without Word and
-without any extra library.
+`lifecycle.docx` is the same documentation as a Word document to edit, complete and hand over,
+written for readers who do not configure ISC. Its first page has an *At a glance* box: the figures
+and the warnings to review. Then come an introduction on how to read it, a summary of the profiles,
+and a chapter per identity profile. Each chapter opens with a plain summary and a box of what needs a
+review, then gives its map (a vector picture, sharp when zoomed or printed), the transitions, the
+rules that give the state, each state in detail (when it is given, where it comes from and leads to,
+what it does, the roles its identities get, the workflows on it and what else uses it), the roles
+on its states, where the states are used and the points to check. Its *Technical details* come last:
+the transform tree and the JSON of the mapping, in boxes. A chapter lists the roles across all the
+states, with their criteria in plain words and as written. Warnings, information, enabled and
+disabled values are coloured; the header row of a table repeats on each page and no row is split.
+The headings feed the table of contents, which Word fills in when it opens the document (it asks to
+update the fields), and the navigation pane. The file is written without Word and without any extra
+library.
 
 ### Transform analysis and optimized drafts
 

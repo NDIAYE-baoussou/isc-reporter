@@ -20,16 +20,14 @@ For each identity profile:
 
 from __future__ import annotations
 
-import html
 import json
 import logging
 import re
 import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
-from importlib import resources
 
-from isc_reporter import attribute_usage, criteria, dashboard, lifecycle, transform_tree
+from isc_reporter import attribute_usage, criteria, dashboard, html_page, lifecycle, transform_tree
 from isc_reporter import lifecycle_map as maps
 from isc_reporter import lifecycle_model as model
 from isc_reporter.errors import UsageError
@@ -40,7 +38,6 @@ log = logging.getLogger("isc_reporter")
 ATTRIBUTE = "cloudLifecycleState"
 ALL_PROFILES, ANY_STATE = "(all profiles)", "(any state)"
 TEMPLATE = "templates/lifecycle.html"
-DATA_MARKER = '<script id="data" type="application/json">__DATA__</script>'
 TRIGGER, STEP, SETS = "Workflow trigger", "Workflow step", "Workflow that sets it"
 ROLE, DIMENSION, SEGMENT = criteria.ROLE, criteria.DIMENSION, criteria.SEGMENT
 MAPPING, TRANSFORM, POLICY, RULE = "Identity attribute", "Transform", "Provisioning policy", "Connector rule"
@@ -152,6 +149,8 @@ class Use:
     profile: str = ""                    # only for this profile (an identity attribute mapping)
     enters: list[str] = field(default_factory=list)    # a workflow trigger: states entered...
     leaves: list[str] = field(default_factory=list)    # ... and left (lower-case)
+    words: str = ""                      # the definition in plain words (role criteria)
+    match: dict[str, str] = field(default_factory=dict)    # a role: state -> ALWAYS, WITH_OTHERS or LEFT_OUT
 
 
 def _mentioned(text: str, names: list[str]) -> list[str]:
@@ -201,7 +200,7 @@ def uses(data: LifecycleData) -> list[Use]:
     candidates = sorted(names, key=len, reverse=True)
     found: list[Use] = []
     found += _workflow_uses(data.objects.workflows or [], candidates, _state_ids(data))
-    found += _criteria_uses(data.objects.roles or [], data.objects.segments or [])
+    found += _criteria_uses(data.objects.roles or [], data.objects.segments or [], names)
     found += _configuration_uses(data, candidates)
     for rule in data.objects.rules or []:
         script = str((rule.get("sourceCode") or {}).get("script") or "")
@@ -278,7 +277,59 @@ def _trigger_use(name: str, enabled: str, condition: str) -> Use:
                enters=[v.lower() for v in enters], leaves=[v.lower() for v in leaves])
 
 
-def _criteria_uses(roles: list[dict], segments: list[dict]) -> list[Use]:
+#: What role criteria do with the identities of a lifecycle state (see :func:`state_match`).
+ALWAYS, WITH_OTHERS, LEFT_OUT = "always", "with its other conditions", "left out"
+
+
+def _on_state(leaf) -> bool:
+    key = leaf.get("key") if isinstance(leaf, dict) else None
+    return (isinstance(key, dict) and str(key.get("type", "")).upper() == "IDENTITY"
+            and criteria.key_attribute(key).lower() == ATTRIBUTE.lower())
+
+
+def _values(leaf: dict) -> list[str]:
+    return [str(v) for v in [leaf.get("stringValue"), *(leaf.get("values") or [])] if v not in (None, "")]
+
+
+def _holds(node, state: str, others: bool) -> bool:
+    """Whether role criteria hold for an identity in lifecycle *state* when every other condition gives
+    *others*."""
+    from isc_reporter.role_impact import NEGATIONS, SUPPORTED, compare
+
+    if not isinstance(node, dict):
+        return False
+    children = node.get("children")
+    if isinstance(children, list) and children:
+        results = [_holds(child, state, others) for child in children]
+        return any(results) if str(node.get("operation") or "").upper() == "OR" else all(results)
+    if not _on_state(node):
+        return others if isinstance(node.get("key"), dict) else False
+    operation = str(node.get("operation") or "").upper()
+    if operation not in SUPPORTED:
+        return others                         # an operation not known: as uncertain as another condition
+    positive = NEGATIONS.get(operation, operation)
+    found = any(compare(positive, state, value) for value in _values(node))
+    return not found if operation in NEGATIONS else found
+
+
+def state_match(node, names) -> dict[str, str]:
+    """For each lifecycle state of *names* (lower case), what role criteria do with its identities:
+    :data:`ALWAYS` (they meet the criteria whatever else they are), :data:`WITH_OTHERS` (they meet them
+    when they meet the other conditions too) or :data:`LEFT_OUT` (never)."""
+    return {name: ALWAYS if _holds(node, name, False) else WITH_OTHERS if _holds(node, name, True)
+            else LEFT_OUT for name in names}
+
+
+def _role_how(noun: str) -> dict[str, str]:
+    return {ALWAYS: f"every identity in this state meets the criteria: it gets the {noun} and its access",
+            WITH_OTHERS: f"identities in this state get the {noun} when they also meet its other conditions",
+            LEFT_OUT: f"the criteria leave this state out: identities in it do not get the {noun}"}
+
+
+def _criteria_uses(roles: list[dict], segments: list[dict], names: dict[str, str] | None = None) -> list[Use]:
+    """Roles, dimensions and segments whose criteria read the lifecycle state. A role is used by every
+    state its criteria can select, not only those they name: ``lifecycle state is not 'terminated'``
+    selects all the others."""
     found = []
     for role in roles:
         enabled = "no" if role.get("enabled") is False else "yes"
@@ -286,25 +337,22 @@ def _criteria_uses(roles: list[dict], segments: list[dict]) -> list[Use]:
         targets += [(DIMENSION, f"{role.get('name', '')} / {d.get('name', '')}",
                      (d.get("membership") or {}).get("criteria")) for d in role.get("dimensions") or []]
         for kind, obj, node in targets:
-            how: dict[str, str] = {}
-            for leaf in criteria.leaves(node) if node else []:
-                key = leaf.get("key") or {}
-                if (str(key.get("type", "")).upper() != "IDENTITY"
-                        or criteria.key_attribute(key).lower() != ATTRIBUTE.lower()):
-                    continue
-                operation = str(leaf.get("operation", "")).upper()
-                given = [leaf.get("stringValue")] + list(leaf.get("values") or [])
-                for value in (str(v) for v in given if v):
-                    if operation == "EQUALS":
-                        how[value.lower()] = ("identities in this state match the criteria: they get the "
-                                              f"{'role' if kind == ROLE else 'dimension'} and its access")
-                    elif operation == "NOT_EQUALS":
-                        how[value.lower()] = "identities in this state do not match the criteria"
-                    else:
-                        how.setdefault("", f"criterion {operation} '{value}' on the lifecycle state")
+            named = [value for leaf in (criteria.leaves(node) if node else []) if _on_state(leaf)
+                     for value in _values(leaf)]
+            if not named:
+                continue
+            lower = {value.lower() for value in named}
+            match = state_match(node, names or lower)
+            texts = _role_how("role" if kind == ROLE else "dimension")
+            how = {state: texts[outcome] for state, outcome in match.items()
+                   if outcome != LEFT_OUT or state in lower}
+            for value in named:
+                if names and value.lower() not in names:
+                    how.setdefault(value.lower(), f"names '{value}', which is not a lifecycle state")
             if how:
                 found.append(Use(kind, obj, enabled, "membership criteria", criteria.criteria_text(node, {}),
-                                 how))
+                                 how, words=criteria.criteria_words(node),
+                                 match={state: outcome for state, outcome in match.items() if state in how}))
     for segment in segments:
         expression = (segment.get("visibilityCriteria") or {}).get("expression")
         how = {}
@@ -749,6 +797,64 @@ def transition_rows(result: Result) -> list[dict]:
             for doc in result.docs for t in doc.transitions]
 
 
+ROLE_COLUMNS = ["Role", "Type", "Enabled", "Identity profiles", "Gets it in", "With its other conditions in",
+                "Left out", "Criteria", "Definition"]
+
+
+def _by_profile(found: list[tuple[str, str]], single: bool) -> str:
+    if single:
+        return found[0][1] if found else ""
+    return "\n".join(f"{profile}: {states}" for profile, states in found)
+
+
+def role_rows(result: Result, profile: str | None = None) -> list[dict]:
+    """One row per role or dimension whose criteria read the lifecycle state (see :data:`ROLE_COLUMNS`):
+    the states of each identity profile in which its members get it, those in which they get it when they
+    meet its other conditions too, and those its criteria leave out, with its criteria in plain words.
+    With *profile*, the states of that profile only."""
+    docs = [doc for doc in result.docs if profile is None or doc.name == profile]
+    rows = []
+    for use in result.uses:
+        if use.type not in (ROLE, DIMENSION):
+            continue
+        found: dict[str, list[tuple[str, str]]] = {ALWAYS: [], WITH_OTHERS: [], LEFT_OUT: []}
+        scope = []
+        for doc in docs:
+            labels = {str(s.get("technicalName")).lower(): str(s.get("name") or s.get("technicalName"))
+                      for s in doc.states}
+            states = {outcome: [label for key, label in labels.items() if use.match.get(key) == outcome]
+                      for outcome in found}
+            if states[ALWAYS] or states[WITH_OTHERS]:
+                scope.append(doc.name)
+            for outcome, chosen in states.items():
+                if chosen:
+                    every = outcome != LEFT_OUT and len(labels) > 1 and len(chosen) == len(labels)
+                    found[outcome].append((doc.name, "every state" if every else ", ".join(chosen)))
+        if profile and not any(found.values()):
+            continue
+        single = len(docs) == 1
+        rows.append({"Role": use.object, "Type": use.type, "Enabled": use.enabled,
+                     "Identity profiles": ", ".join(scope) or "none: no state meets its criteria",
+                     "Gets it in": _by_profile(found[ALWAYS], single),
+                     "With its other conditions in": _by_profile(found[WITH_OTHERS], single),
+                     "Left out": _by_profile(found[LEFT_OUT], single), "Criteria": use.words,
+                     "Definition": use.definition})
+    return sorted(rows, key=lambda r: (r["Enabled"] == "no", r["Role"].lower()))
+
+
+def roles_of_state(result: Result, profile: str, state: str) -> list[str]:
+    """The roles and dimensions the identities of a state get, in words: "Staff (always)"."""
+    out = []
+    for use in result.uses:
+        outcome = use.match.get(state.lower()) if use.type in (ROLE, DIMENSION) else None
+        if outcome in (ALWAYS, WITH_OTHERS):
+            kind = "" if use.type == ROLE else "dimension "
+            off = ", disabled" if use.enabled == "no" else ""
+            out.append(f"{kind}{use.object} ({'always' if outcome == ALWAYS else 'with its other conditions'}"
+                       f"{off})")
+    return sorted(out, key=str.lower)
+
+
 def mapping_table(result: Result) -> list[dict]:
     return [{"Identity profile": doc.name,
              "Authoritative source": (doc.profile.get("authoritativeSource") or {}).get("name", ""),
@@ -807,6 +913,11 @@ READ_ME = [
                 "criteria, segments, identity attributes computed from it, transforms, provisioning policies "
                 "and connector rules. A state is recognised when written as a whole value (between quotes, "
                 "or after ':' or '=')."),
+    ("Roles", "Each role or dimension whose membership criteria read the lifecycle state, with every state "
+              "in which its members get it, profile by profile: always (whatever else they are), or when "
+              "they "
+              "also meet its other conditions; and the states its criteria leave out. Criteria such as "
+              "'lifecycle state is not terminated' select every other state."),
     ("By source", "One line per source, one column per state: what the state does to the accounts of the "
                   "source."),
     ("Mappings", "The cloudLifecycleState mapping of each profile: a plain explanation, the transforms used, "
@@ -878,7 +989,7 @@ def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
         kinds = [k for k in USAGE_ORDER if by_type[k]]
         charts.append(dashboard.Chart("What uses the lifecycle states", "bar", kinds,
                                       [("Objects", [by_type[k] for k in kinds], "00897B")]))
-    states_table, decisions = state_rows(result), decision_rows(result)
+    states_table, decisions, roles = state_rows(result), decision_rows(result), role_rows(result)
     by_source = lifecycle.source_rows([doc.profile for doc in docs], result.data.states)
     transition_table = transition_rows(result)
     tables = [dashboard.Table("States", states_table, wide=WIDE, red_yes={"Remove all access"}),
@@ -886,6 +997,10 @@ def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
                               text_colours={"Applies": {"never": "grey"}, "Is a state": {"no": "red"}}),
               dashboard.Table("Transitions", transition_table, wide=WIDE, fills={"Driven by": DRIVEN_FILLS}),
               dashboard.Table("Used by", result.usages, wide=WIDE),
+              dashboard.Table("Roles", roles, wide=WIDE | {"Gets it in", "With its other conditions in",
+                                                           "Left out",
+                                                           "Criteria", "Identity profiles"},
+                              fills={"Enabled": {"no": "ECEFF1"}}),
               dashboard.Table("By source", by_source, fills={column: ACTION_FILLS for column in
                                                              (by_source or [{}])[0]}),
               dashboard.Table("Mappings", mapping_table(result), wide=WIDE | {"Definition (JSON)"},
@@ -910,6 +1025,11 @@ def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
              "Remove all access", "Notified"]))
     sections.append(dashboard.Section("Where the lifecycle states are used", result.usages,
                                       ["Identity profile", "Lifecycle state", "Type", "Object", "How"]))
+    if roles:
+        sections.append(dashboard.Section("Roles and the lifecycle states", roles, ROLE_TABLE,
+                                          note="Every state in which the members of each role get it: "
+                                               "always, "
+                                               "or when they also meet its other conditions."))
     sections.append(dashboard.Section("Points to check", result.checks,
                                       ["Severity", "Identity profile", "Where", "Check", "Details"]))
     return dashboard.Dashboard(
@@ -918,7 +1038,8 @@ def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
                           "Inactive, short term": maps.IDENTITY_STATES["INACTIVE_SHORT_TERM"][1],
                           "Inactive, long term": maps.IDENTITY_STATES["INACTIVE_LONG_TERM"][1],
                           "No identity state": maps.IDENTITY_STATES[""][1], "Disabled": dashboard.GREY},
-        wide_pdf={"When", "How", "Details", "Accounts", "Access profiles granted", "Object", "Workflows run"},
+        wide_pdf={"When", "How", "Details", "Accounts", "Access profiles granted", "Object", "Workflows run",
+                  "Gets it in", "With its other conditions in", "Left out", "Criteria"},
         alert=lambda row: row.get("Severity") == WARNING,
         sheets=[dashboard.Sheet("Lifecycle map", lambda book, sheet: maps.write_matrix_sheet(
             book, sheet, matrices(result)))])
@@ -943,8 +1064,11 @@ def write_pdf(path: str, result: Result, title: str = "", max_rows: int = 500) -
 DOCX_INTRODUCTION = (
     "This document describes the lifecycle states of each identity profile, as configured in the tenant "
     "when it was generated: how an identity moves from one state to another, what each state does to its "
-    "accounts and access, and what else in the configuration depends on the states. It was rebuilt from the "
-    "configuration by isc-reporter; nothing was changed in the tenant.")
+    "accounts and access, which roles its identities get, and what else in the configuration depends on the "
+    "states. It was rebuilt from the configuration by isc-reporter; nothing was changed in the tenant. Each "
+    "chapter starts in plain words, with what needs a review; the technical details (transforms, "
+    "definitions) "
+    "come last.")
 DOCX_READING = [
     ("The lifecycle map", "one box per state, from left to right in the order of the identity states (none, "
                           "active, inactive for a short time, inactive for a long time), and one numbered "
@@ -955,20 +1079,34 @@ DOCX_READING = [
                       "read from the source changes, at the next aggregation."),
     ("How the state is given", "the cloudLifecycleState mapping of the profile, as rules read in order: the "
                                "first whose conditions hold gives the state."),
+    ("Roles", "a role whose criteria read the lifecycle state is given in some states and not in others, "
+              "often several: 'lifecycle state is not terminated' selects every other state. Always: every "
+              "identity in the state gets the role. With its other conditions: only those that also meet the "
+              "rest of its criteria (a department, for example)."),
     ("Not drawn", "a change of the dates themselves (an end date removed for a rehire), a state set by hand "
                   "or with the API, and the decisions of rules (code): they can move an identity to any "
                   "state."),
-    ("Points to check", "Warning = probably wrong, Info = good to know."),
+    ("Colours", "red: a warning, probably wrong; blue: information; green: good news or enabled; grey: "
+                "disabled or not set."),
 ]
+ROLE_TABLE = ["Role", "Enabled", "Gets it in", "With its other conditions in", "Left out", "Criteria"]
+ROLE_WIDTHS = [2, 0.8, 2.4, 2.4, 2, 3.4]
+
+
+def _plural(count: int, noun: str, plural: str = "") -> str:
+    return f"{count} {noun if count == 1 else plural or noun + 's'}"
 
 
 def write_docx(path: str, result: Result, title: str = "") -> str:
-    """The documentation as a Word document: a chapter per identity profile with its map, the rules that
-    give the state, each state in detail, what uses the states and the points to check."""
+    """The documentation as a Word document: what needs a review first, then a chapter per identity
+    profile (its map, how the state is given, each state with the roles its identities get, what uses the
+    states, the points to check, then its technical details), the roles that depend on the states, and what
+    is shared by the profiles."""
     from isc_reporter import word
 
     data = result.data
     document = word.Document(title or "Lifecycle states", dashboard.subtitle(data.origin))
+    _docx_glance(document, result)
     document.contents()
     document.heading("About this document", 1)
     document.paragraph(DOCX_INTRODUCTION)
@@ -981,20 +1119,51 @@ def write_docx(path: str, result: Result, title: str = "") -> str:
                      _count_text(doc.profile.get("identityCount")),
                      len(doc.states), f"{len(doc.transitions)} ({_timed(doc)} on a date)", doc.explanation,
                      sum(1 for c in doc.checks if c[0] == WARNING)] for doc in result.docs],
-                   [2, 1.6, 1, 0.8, 1.2, 4, 0.9])
+                   [2, 1.6, 1, 0.8, 1.2, 4, 0.9], alert={"Warnings"})
     states_table, decisions = state_rows(result), decision_rows(result)
     for doc in result.docs:
         _docx_profile(document, doc, result, states_table, decisions)
+    roles = role_rows(result)
+    if roles:
+        _docx_roles(document, result, roles)
     shared = [c for c in result.checks if c["Identity profile"] == ALL_PROFILES]
     document.heading("Across the profiles", 1)
     if shared:
         document.heading("Points to check", 2)
         document.table(["Severity", "Where", "Check", "Details"],
                        [[c["Severity"], c["Where"], c["Check"], c["Details"]] for c in shared],
-                       [0.9, 2.2, 2.2, 6], fills={"Severity": SEVERITY_FILLS})
+                       [0.9, 2.2, 2.2, 6], fills={"Severity": word.SEVERITY})
     document.heading("What was read", 2)
     document.properties([(row["Setting"], row["Value"]) for row in settings_rows(result)])
     return document.save(path)
+
+
+def _docx_glance(document, result: Result) -> None:
+    """The box on the first page: the figures, and the warnings."""
+    from isc_reporter import word
+
+    docs = result.docs
+    states = [s for doc in docs for s in doc.states]
+    enabled = sum(1 for s in states if s.get("enabled"))
+    transitions = [t for doc in docs for t in doc.transitions]
+    timed = sum(1 for t in transitions if model.TIME in t.kinds)
+    roles = {(u.type, u.object) for u in result.uses if u.type in (ROLE, DIMENSION)}
+    others = {(u.type, u.object) for u in result.uses if u.type not in (ROLE, DIMENSION)}
+    warnings = [c for c in result.checks if c["Severity"] == WARNING]
+    figures = (f"{_plural(len(docs), 'identity profile')} with {_plural(len(states), 'lifecycle state')} "
+               f"({enabled} enabled), and {_plural(len(transitions), 'transition')} between them "
+               f"({timed} when a date is reached, {len(transitions) - timed} when source data changes). "
+               f"{_plural(len(roles), 'role')} and {_plural(len(others), 'other object')} depend on the "
+               "states.")
+    bullets = [[word.Run(c["Check"] + ". ", bold=True), c["Details"],
+                word.Run(f" ({', '.join(p for p in (c['Identity profile'], c['Where']) if p)})",
+                         colour=word.MUTED)]
+               for c in warnings[:6]]
+    notes = [f"And {len(warnings) - 6} more warning(s)."] if len(warnings) > 6 else []
+    notes.append("Each chapter starts with what needs a review in that identity profile.")
+    document.callout("At a glance: " + (_plural(len(warnings), "warning") + " to review" if warnings
+                                        else "nothing needs a review"),
+                     [figures], bullets, tone="warn" if warnings else "ok", notes=notes)
 
 
 def _timed(doc: ProfileDoc) -> int:
@@ -1010,15 +1179,35 @@ def _docx_profile(document, doc: ProfileDoc, result: Result, states_table: list[
     from isc_reporter import word
 
     document.heading(doc.name, 1)
+    source = (doc.profile.get("authoritativeSource") or {}).get("name", "")
+    roles = role_rows(result, doc.name)
+    timed = _timed(doc)
+    if doc.states:
+        summary = (f"The identities of this profile{f', created from {source},' if source else ''} go "
+                   f"through {_plural(len(doc.states), 'lifecycle state')}: "
+                   f"{', '.join(str(s.get('name')) for s in doc.states)}. ")
+    else:
+        summary = "This profile has no lifecycle state. "
+    if doc.transitions:
+        summary += (f"{_plural(len(doc.transitions), 'transition')} move them from one to another: {timed} "
+                    f"when a date is reached, {len(doc.transitions) - timed} when data from the source "
+                    "changes. ")
+    if roles:
+        summary += f"{_plural(len(roles), 'role')} depend on these states."
+    document.paragraph(word.Run("In short. ", bold=True), summary.strip())
+    document.paragraph(word.Run("How the state is given. ", bold=True), doc.explanation)
+    document.review([(check, f"{details} ({where})" if where else details)
+                     for severity, where, check, details in doc.checks if severity == WARNING],
+                    sum(1 for c in doc.checks if c[0] != WARNING))
     refreshed = ""
     if doc.built:
-        refreshed = "yes" if doc.built.refreshed else "no (requiresPeriodicRefresh is not set)"
+        refreshed = ("yes" if doc.built.refreshed else
+                     "no: dates are compared with today only when the identity changes")
     document.properties([
-        ("Authoritative source", (doc.profile.get("authoritativeSource") or {}).get("name", "")),
-        ("Identities", _count_text(doc.profile.get("identityCount"))),
+        ("Authoritative source", source), ("Identities", _count_text(doc.profile.get("identityCount"))),
         ("Lifecycle states", ", ".join(f"{s.get('name')} ({s.get('technicalName')})" for s in doc.states)),
-        ("How the state is given", doc.explanation), ("Transforms used", doc.transforms_used),
-        ("Refreshed every night", refreshed), ("Note", doc.note)])
+        ("Refreshed every night", refreshed), ("Note", doc.note)],
+        tones={"Refreshed every night": "ok" if refreshed == "yes" else "amber"} if refreshed else None)
     document.heading("Lifecycle map", 2)
     if doc.state_map.nodes:
         width, height = maps.picture_size(doc.state_map)
@@ -1036,20 +1225,17 @@ def _docx_profile(document, doc: ProfileDoc, result: Result, states_table: list[
     document.heading("How the lifecycle state is given", 2)
     rules = [r for r in decisions if r["Identity profile"] == doc.name]
     if rules:
-        document.paragraph("The rules are read in order: the first whose conditions hold gives the state.")
+        document.paragraph("The rules are read in order: the first whose conditions hold gives the state.",
+                           keep_next=True)
         document.table(["#", "When", "Lifecycle state", "Applies"],
                        [[r["#"], r["When"], r["Lifecycle state"], r["Applies"]] for r in rules],
                        [0.4, 6, 2.4, 2])
     else:
         document.paragraph(doc.explanation, style="Note")
-    if doc.tree:
-        document.paragraph(word.Run("Transform tree", bold=True), keep_next=True)
-        document.code(doc.tree)
-        document.paragraph("", style="Spacer")
     document.heading("The lifecycle states", 2)
     uses_of = defaultdict(list)
     for use in result.usages:
-        if use["Identity profile"] == doc.name:
+        if use["Identity profile"] == doc.name and use["Type"] not in (ROLE, DIMENSION):
             uses_of[use["Lifecycle state"]].append(use)
     for row in (r for r in states_table if r["Identity profile"] == doc.name):
         document.heading(f"{row['Lifecycle state']} ({row['Technical name']})", 3)
@@ -1061,16 +1247,23 @@ def _docx_profile(document, doc: ProfileDoc, result: Result, states_table: list[
             ("Accounts when an identity enters it", row["Accounts"] or "no account action"),
             ("Access profiles granted", row["Access profiles granted"]),
             ("Removes all access", row["Remove all access"]), ("Notified", row["Notified"]),
+            ("Roles its identities get", "\n".join(roles_of_state(result, doc.name, row["Technical name"]))),
             ("Workflows on its transitions", row["Workflows"]),
-            ("Used by", "\n".join(f"{u['Type']} {u['Object']}: {u['How']}"
-                                  for u in uses_of.get(row["Technical name"], [])))])
+            ("Other objects that use it", "\n".join(f"{u['Type']} {u['Object']}: {u['How']}"
+                                                    for u in uses_of.get(row["Technical name"], [])))],
+            tones={"Enabled": word.YES_NO.get(row["Enabled"], ""),
+                   "Removes all access": "amber" if row["Remove all access"] == "yes" else ""})
+    if roles:
+        document.heading("Roles that depend on these states", 2)
+        document.table(ROLE_TABLE, [[r[c] for c in ROLE_TABLE] for r in roles], ROLE_WIDTHS,
+                       fills={"Enabled": word.YES_NO})
     document.heading("Where the states are used", 2)
     used = [u for u in result.usages if u["Identity profile"] in (doc.name, ALL_PROFILES)]
     if used:
         document.table(["Lifecycle state", "Type", "Object", "How", "Where"],
                        [[u["Lifecycle state"], u["Type"], u["Object"] + (" (disabled)" if u["Enabled"] == "no"
                                                                           else ""), u["How"], u["Where"]]
-                        for u in used], [1.4, 1.5, 2.2, 4, 2])
+                        for u in used], [1.4, 1.5, 2.2, 4, 2], mono={"Lifecycle state"})
     else:
         document.paragraph("Nothing else in the configuration read names these lifecycle states.",
                            style="Note")
@@ -1078,9 +1271,44 @@ def _docx_profile(document, doc: ProfileDoc, result: Result, states_table: list[
     if doc.checks:
         document.table(["Severity", "Where", "Check", "Details"],
                        [list(check) for check in sorted(doc.checks, key=lambda c: c[0] != WARNING)],
-                       [0.9, 1.8, 2.4, 6], fills={"Severity": SEVERITY_FILLS})
+                       [0.9, 1.8, 2.4, 6], fills={"Severity": word.SEVERITY})
     else:
         document.paragraph("Nothing to check.", style="Note")
+    if doc.tree or doc.mapping or doc.transforms_used:
+        document.heading("Technical details", 2)
+        document.properties([("Transforms used", doc.transforms_used)])
+        if doc.tree:
+            document.code(doc.tree, "How the mapping computes the state (transform tree)")
+        if doc.mapping:
+            document.code(json.dumps(doc.mapping, ensure_ascii=False, indent=2),
+                          "The cloudLifecycleState mapping, as defined in the identity profile (JSON)")
+
+
+def _docx_roles(document, result: Result, roles: list[dict]) -> None:
+    from isc_reporter import word
+
+    document.heading("Roles and the lifecycle states", 1)
+    selected = [{state for state, outcome in use.match.items() if outcome in (ALWAYS, WITH_OTHERS)}
+                for use in result.uses if use.type in (ROLE, DIMENSION)]
+    several = sum(1 for states in selected if len(states) > 1)
+    dimensions = sum(1 for r in roles if r["Type"] == DIMENSION)
+    counted = _plural(len(roles) - dimensions, "role") + (
+        f" and {_plural(dimensions, 'dimension')}" if dimensions else "")
+    document.paragraph(word.Run("In short. ", bold=True),
+                       f"{counted} read the lifecycle state in their membership criteria; {several} of them "
+                       "are given in more than one state. A role is given automatically to the identities "
+                       "that meet its criteria, and taken back from those that no longer do: when an "
+                       "identity changes state, it can gain or lose these roles and their access.")
+    document.table(["Role", "Type", "Enabled", "Identity profiles", "Gets it in",
+                    "With its other conditions in",
+                    "Left out", "Criteria"],
+                   [[r["Role"], r["Type"], r["Enabled"], r["Identity profiles"], r["Gets it in"],
+                     r["With its other conditions in"], r["Left out"], r["Criteria"]] for r in roles],
+                   [1.8, 0.9, 0.8, 1.4, 2.2, 2.2, 1.8, 3], fills={"Enabled": word.YES_NO})
+    document.heading("Technical details", 2)
+    document.table(["Role", "Criteria as written in the tenant"],
+                   [[r["Role"], r["Definition"]] for r in roles],
+                   [2.2, 8], mono={"Criteria as written in the tenant"})
 
 
 # -- HTML -----------------------------------------------------------------------------------------
@@ -1111,6 +1339,7 @@ def page_data(result: Result, title: str = "") -> dict:
                 "description": row["Description"], "given": row["Given by the mapping when"],
                 "accounts": row["Accounts"], "access": row["Access profiles granted"],
                 "removeAll": row["Remove all access"], "notified": row["Notified"],
+                "roles": roles_of_state(result, doc.name, row["Technical name"]),
                 "bySource": [f"{source}: {verb}" for source, verb in
                              lifecycle.per_source(state, result.data.states.sources).items()]}
         profiles.append({
@@ -1130,6 +1359,11 @@ def page_data(result: Result, title: str = "") -> dict:
                         "enabled": u["Enabled"], "how": u["How"], "where": u["Where"],
                         "profile": u["Identity profile"]}
                        for u in result.usages if u["Identity profile"] in (doc.name, ALL_PROFILES)],
+            "roles": [{"role": r["Role"], "type": r["Type"], "enabled": r["Enabled"],
+                       "always": r["Gets it in"],
+                       "withOthers": r["With its other conditions in"], "leftOut": r["Left out"],
+                       "criteria": r["Criteria"], "definition": r["Definition"]}
+                      for r in role_rows(result, doc.name)],
             "checks": [{"severity": c["Severity"], "where": c["Where"], "check": c["Check"],
                         "details": c["Details"]}
                        for c in result.checks if c["Identity profile"] in (doc.name, ALL_PROFILES)]})
@@ -1145,14 +1379,8 @@ def page_data(result: Result, title: str = "") -> dict:
 
 
 def render(data: dict) -> str:
-    """The page with *data* embedded; ``<``, ``>`` and ``&`` are escaped in the JSON so that no value can
-    end the script element."""
-    template = resources.files("isc_reporter").joinpath(TEMPLATE).read_text(encoding="utf-8")
-    payload = (json.dumps(data, ensure_ascii=False)
-               .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
-    page, marker, script = template.partition(DATA_MARKER)
-    title = html.escape(data.get("title", ""))
-    return page.replace("__TITLE__", title) + marker.replace("__DATA__", payload) + script
+    """The page with *data* embedded (see :func:`isc_reporter.html_page.render`)."""
+    return html_page.render(TEMPLATE, data, data.get("title", ""))
 
 
 def write_html(path: str, result: Result, title: str = "") -> str:

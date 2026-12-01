@@ -11,7 +11,8 @@ the [issues](https://github.com/NDIAYE-baoussou/isc-reporter/issues).
   attribute mappings with where each attribute is used and how the named transforms depend on
   each other (trees and an interactive map), a map of the lifecycle states of each identity profile
   with the condition of each transition and what uses the states, the documentation of every source
-  with a map of the source landscape and the data flow of each source, leavers who still have access.
+  with a map of the source landscape and the data flow of each source, the documentation of every
+  workflow with a map of its steps, leavers who still have access.
 - **Configuration checks**: transform analysis (broken, risky, repeated or needlessly complex
   transforms) with optimized drafts that give the same result, and an optimization plan for the
   whole tenant: fewer named transforms, fewer transform steps per identity.

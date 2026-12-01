@@ -19,7 +19,15 @@ import os
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
-from isc_reporter import attribute_usage, criteria, dashboard, diagram, lifecycle, source_status
+from isc_reporter import (
+    attribute_usage,
+    criteria,
+    dashboard,
+    diagram,
+    html_page,
+    lifecycle,
+    source_status,
+)
 from isc_reporter.errors import UsageError
 from isc_reporter.identity_profiles import INFO, WARNING, _Walk, explain, logic, mapping_rows
 
@@ -1233,16 +1241,28 @@ DOCX_READING = [
                              "identity profiles in the middle, the sources ISC writes to on the right; each "
                              "numbered arrow is a flow, explained in the table below the map."),
     ("The data flow of a source",
-     "the identity attributes ISC writes to the source and the sources they come "
-                                  "from, on its left; the identity attributes it feeds and the sources they "
-                                  "are "
-                                  "written to, on its right."),
-    ("Colours", "green: the source creates identities or feeds them; blue: ISC provisions it with its "
-                "connector; orange: by tickets or work items; grey: neither. Dashed: correlation, or "
-                "lifecycle actions only."),
-    ("Points to check", "Warning = probably wrong, Info = good to know."),
+     "the identity attributes ISC writes to the source and the sources they come from, on its left; the "
+     "identity attributes it feeds and the sources they are written to, on its right."),
+    ("Colours of the maps",
+     "green: the source creates identities or feeds them; blue: ISC provisions it with "
+                            "its connector; orange: by tickets or work items; grey: neither. Dashed: "
+                            "correlation, or lifecycle actions only."),
+    ("Colours of the tables", "red: a warning, probably wrong; blue: information; green: good news or "
+                              "enabled; grey: disabled or not set."),
 ]
 ACTION_FILLS = {"Enable": "E2EFDA", "Disable": "FFE0B2", "Delete": "F8CBAD"}
+#: What a source is for, in a sentence.
+ROLE_SENTENCES = {"authoritative": "creates the identities of the tenant",
+                  "feeds": "feeds attributes of identities created from another source",
+                  "provisioned": "is a system ISC changes through its connector",
+                  "tickets": "is a system ISC changes through tickets or work items for people",
+                  "other": "is neither read for identities nor changed by ISC"}
+TECHNICAL = ("Id", "Account id attribute", "Account name attribute", "Entitlement types",
+             "Before provisioning rule")
+
+
+def _plural(count: int, noun: str, plural: str = "") -> str:
+    return f"{count} {noun if count == 1 else plural or noun + 's'}"
 
 
 def _table(document, rows: list[dict], columns: list[str], widths: list[float], **options) -> None:
@@ -1253,22 +1273,34 @@ def _table(document, rows: list[dict], columns: list[str], widths: list[float], 
 
 
 def write_docx(path: str, result: Result, title: str = "") -> str:
-    """The documentation as a Word document: the landscape, then a chapter per source."""
+    """The documentation as a Word document: what needs a review first, the landscape, then a chapter per
+    source, in plain words with its technical details last."""
     from isc_reporter import word
 
     data = result.data
     document = word.Document(title or "Sources", dashboard.subtitle(data.origin))
+    _docx_glance(document, result)
     document.contents()
     document.heading("About this document", 1)
     document.paragraph("This document describes the sources of the tenant, as configured when it was "
-                       "generated: what each source is and how it is connected, the identity attributes it "
-                       "feeds, what ISC writes to it, how its accounts are correlated, what the lifecycle "
-                       "states "
-                       "do to them, the access defined on it and what depends on it. It was rebuilt from the "
-                       "configuration by isc-reporter; nothing was changed in the tenant.")
+                       "generated: what each source is for and how it is connected, the identity attributes "
+                       "it feeds, what ISC writes to it, how its accounts are linked to identities, what the "
+                       "lifecycle states do to them, the access defined on it and what depends on it. It was "
+                       "rebuilt from the configuration by isc-reporter; nothing was changed in the tenant. "
+                       "Each chapter starts in plain words, with what needs a review; the technical details "
+                       "(account schema, identifiers) come last.")
     for term, text in DOCX_READING:
         document.bullet(word.Run(term + ": ", bold=True), text)
     document.heading("Source landscape", 1)
+    counts = {role: sum(1 for d in result.docs if d.role == role) for role in ROLES}
+    feeds = f" and {counts['feeds']} feed their attributes" if counts["feeds"] else ""
+    tickets = f", {counts['tickets']} of them through tickets or work items" if counts["tickets"] else ""
+    document.paragraph(word.Run("In short. ", bold=True),
+                       f"{_plural(counts['authoritative'], 'source')} create the identities{feeds}; ISC "
+                       f"writes to {_plural(counts['provisioned'] + counts['tickets'], 'source')}{tickets}. "
+                       "The map shows "
+                       f"{_plural(len(result.flows), 'flow')} of data between the sources and the identity "
+                       "profiles.")
     if result.landscape.nodes:
         width, height = diagram.picture_size(result.landscape)
         document.picture(diagram.picture(result.landscape), "emf", width, height, "Source landscape")
@@ -1276,66 +1308,132 @@ def write_docx(path: str, result: Result, title: str = "") -> str:
     document.heading("The sources", 2)
     _table(document, source_rows(result), ["Source", "Role", "Connector", "Provisioning",
                                            "Identity attributes fed", "Account attributes written", "Used by",
-                                           "Warnings"], [2, 2.2, 1.6, 1.4, 1, 1, 0.8, 0.8])
+                                           "Warnings"], [2, 2.2, 1.6, 1.4, 1, 1, 0.8, 0.8],
+           alert={"Warnings"})
     for doc in result.docs:
         _docx_source(document, doc)
     shared = [c for c in result.checks if not c["Source"]]
     document.heading("Across the sources", 1)
     if shared:
         document.heading("Notes", 2)
-        _table(document, shared, ["Severity", "Check", "Details"], [0.9, 2, 8])
+        _table(document, shared, ["Severity", "Check", "Details"], [0.9, 2, 8],
+               fills={"Severity": word.SEVERITY})
     document.heading("What was read", 2)
     document.properties([(row["Setting"], row["Value"]) for row in settings_rows(result)])
     return document.save(path)
+
+
+def _docx_glance(document, result: Result) -> None:
+    """The box on the first page: the figures, and the warnings."""
+    from isc_reporter import word
+
+    docs = result.docs
+    warnings = [c for c in result.checks if c["Severity"] == WARNING]
+    counts = {role: sum(1 for d in docs if d.role == role) for role in ROLES}
+    figures = (f"{_plural(len(docs), 'source')} documented: {counts['authoritative']} create identities, "
+               f"{counts['feeds']} feed their attributes, {counts['provisioned'] + counts['tickets']} are "
+               f"changed by ISC ({counts['tickets']} through tickets or work items), {counts['other']} "
+               "neither. "
+               f"{_plural(sum(len(d.used_by) for d in docs), 'object')} in the configuration depend on them.")
+    def place(check: dict) -> str:
+        where = check["Where"] if check["Where"] and check["Where"] != check["Source"] else ""
+        return ", ".join(part for part in (check["Source"], where) if part)
+
+    bullets = [[word.Run(c["Check"] + ". ", bold=True), c["Details"],
+                word.Run(f" ({place(c)})" if place(c) else "", colour=word.MUTED)] for c in warnings[:6]]
+    notes = [f"And {len(warnings) - 6} more warning(s)."] if len(warnings) > 6 else []
+    notes.append("Each chapter starts with what needs a review in that source.")
+    document.callout("At a glance: " + (_plural(len(warnings), "warning") + " to review" if warnings
+                                        else "nothing needs a review"),
+                     [figures], bullets, tone="warn" if warnings else "ok", notes=notes)
+
+
+def _correlation_words(row: dict) -> str:
+    match = "is the same as" if str(row.get("How", "")).upper() in ("EQ", "") else row.get("How", "")
+    if row.get("Correlation") == "Manager":
+        return (f"The manager is the identity whose {row['Identity attribute']} {match} the account's "
+                f"{row['Account attribute']}.")
+    return (f"An account belongs to the identity whose {row['Identity attribute']} {match} its "
+            f"{row['Account attribute']}.")
 
 
 def _docx_source(document, doc: SourceDoc) -> None:
     from isc_reporter import word
 
     document.heading(doc.name, 1)
-    document.properties([("Role", ROLES[doc.role][1]), *doc.card])
+    card = dict(doc.card)
+    written = len({r["Account attribute"] for r in doc.outbound})
+    connector = card.get("Connector", "")
+    fed = len({r["Identity attribute"] for r in doc.inbound})
+    exchanges = [f"it feeds {_plural(fed, 'identity attribute')}" if fed else "",
+                 f"ISC writes {_plural(written, 'account attribute')} to it" if written else ""]
+    exchanges = [part for part in exchanges if part]
+    summary = (f"{doc.name}" + (f" ({connector})" if connector and connector != doc.name else "")
+               + f" {ROLE_SENTENCES.get(doc.role, ROLES[doc.role][1].lower())}. "
+               + (" and ".join(exchanges)[:1].upper() + " and ".join(exchanges)[1:] + ". " if exchanges else
+                  "" if doc.role == "other" else "No identity attribute is read from it and ISC writes none "
+                  "to it. ")
+               + f"{_plural(len(doc.used_by), 'object')} in the configuration depend on it.")
+    if card.get("Accounts"):
+        summary += f" It holds {card['Accounts']} accounts."
+    document.paragraph(word.Run("In short. ", bold=True), summary)
+    document.review([(check, f"{details} ({where})" if where and where != doc.name else details)
+                     for severity, where, check, details in doc.checks if severity == WARNING],
+                    sum(1 for c in doc.checks if c[0] != WARNING))
+    health = card.get("Health", "").split(":")[0]
+    plain = [pair for pair in doc.card if pair[0] not in TECHNICAL]
+    document.properties([("Role", ROLES[doc.role][1]), *plain],
+                        tones={"Health": {"Healthy": "ok", "Error": "warn"}.get(health, "")})
     document.heading("Data flow", 2)
     width, height = diagram.picture_size(doc.flow_map)
     document.picture(diagram.picture(doc.flow_map), "emf", width, height,
                      f"Data flow of the source {doc.name}")
     _table(document, doc.flows, ["From", "To", "What"], [2, 2, 6])
-    document.heading("Account schema", 2)
-    _table(document, doc.schema, ["Account attribute", "Type", "Flags", "Read by", "Written by",
-                                  "Correlation"],
-           [2, 0.9, 1.4, 2.6, 2, 1.8], fills={"Flags": {"not in the schema": "F8CBAD"}})
     document.heading("Identity attributes it feeds", 2)
-    _table(document, doc.inbound, ["Identity profile", "Identity attribute", "Account attributes", "How"],
-           [1.5, 1.6, 1.8, 6])
+    _table(document, doc.inbound, ["Identity profile", "Identity attribute", "How"], [1.5, 1.6, 7.8])
     document.heading("What ISC writes to it", 2)
-    _table(document, doc.outbound, ["Policy", "Account attribute", "Value", "Identity attributes",
-                                    "Coming from"], [0.9, 1.6, 4, 1.6, 3])
+    _table(document, doc.outbound, ["Policy", "Account attribute", "Value", "Coming from"], [0.9, 1.8, 5, 3],
+           mono={"Account attribute"})
     if doc.sync:
-        document.paragraph(word.Run("Attribute synchronization", bold=True), keep_next=True)
-        _table(document, doc.sync, ["Identity attribute", "Account attribute", "Synchronized"], [3, 3, 1.5])
-    document.heading("Correlation", 2)
-    _table(document, doc.correlation, ["Correlation", "Identity attribute", "Account attribute", "How"],
-           [1.2, 2, 2, 5])
+        _table(document, doc.sync, ["Identity attribute", "Account attribute", "Synchronized"], [3, 3, 1.5],
+               caption="Attribute synchronization", fills={"Synchronized": word.YES_NO})
+    document.heading("How its accounts are linked to identities", 2)
+    if doc.correlation:
+        for row in doc.correlation:
+            document.bullet(_correlation_words(row))
+    else:
+        document.paragraph("No correlation: new accounts are not linked to their identity.", style="Note")
     document.heading("Lifecycle", 2)
     _table(document, doc.lifecycle, ["Identity profile", "Lifecycle state", "Identity state", "Accounts",
                                      "Access profiles granted"], [1.6, 2.2, 1.8, 1.2, 3.5],
            fills={"Accounts": ACTION_FILLS})
     document.heading("Access", 2)
     _table(document, doc.access, ["Access profile", "Enabled", "Requestable", "Entitlements", "Granted by"],
-           [2.2, 0.8, 1, 2.5, 3.5])
+           [2.2, 0.8, 1, 2.5, 3.5], fills={"Enabled": word.YES_NO})
     document.heading("What depends on it", 2)
     _table(document, doc.used_by, ["Type", "Object", "How", "Where"], [1.4, 2.4, 3.5, 3.5])
     document.heading("Points to check", 2)
     if doc.checks:
-        document.table(["Severity", "Where", "Check", "Details"], [list(c) for c in doc.checks],
-                       [0.9, 2, 2.2, 6], fills={"Severity": SEVERITY_FILLS})
+        document.table(["Severity", "Where", "Check", "Details"],
+                       [list(c) for c in sorted(doc.checks, key=lambda c: c[0] != WARNING)],
+                       [0.9, 2, 2.2, 6], fills={"Severity": word.SEVERITY})
     else:
         document.paragraph("Nothing to check.", style="Note")
+    document.heading("Technical details", 2)
+    document.properties([pair for pair in doc.card if pair[0] in TECHNICAL])
+    _table(document, doc.schema, ["Account attribute", "Type", "Flags", "Read by", "Written by",
+                                  "Correlation"],
+           [2, 0.9, 1.4, 2.6, 2, 1.8], fills={"Flags": {"not in the schema": "warn"}},
+           mono={"Account attribute", "Type"}, caption="Account schema")
+    if doc.correlation:
+        _table(document, doc.correlation, ["Correlation", "Identity attribute", "Account attribute", "How"],
+               [1.2, 2, 2, 1.2], mono={"Identity attribute", "Account attribute", "How"},
+               caption="Correlation, as configured")
 
 
 # -- HTML -----------------------------------------------------------------------------------------
 
 TEMPLATE = "templates/sources.html"
-DATA_MARKER = '<script id="data" type="application/json">__DATA__</script>'
 TABS = [("flows", "Data flow"), ("schema", "Schema"), ("inbound", "Data in"), ("outbound", "Data out"),
         ("correlation", "Correlation"), ("sync", "Attribute sync"), ("lifecycle", "Lifecycle"),
         ("access", "Access"), ("used_by", "Used by"), ("checks", "Checks")]
@@ -1361,17 +1459,8 @@ def page_data(result: Result, title: str = "") -> dict:
 
 
 def render(data: dict) -> str:
-    """The page with *data* embedded; ``<``, ``>`` and ``&`` are escaped in the JSON so that no value can
-    end the script element."""
-    import html
-    from importlib import resources
-
-    template = resources.files("isc_reporter").joinpath(TEMPLATE).read_text(encoding="utf-8")
-    payload = (json.dumps(data, ensure_ascii=False)
-               .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
-    page, marker, script = template.partition(DATA_MARKER)
-    title = html.escape(data.get("title", ""))
-    return page.replace("__TITLE__", title) + marker.replace("__DATA__", payload) + script
+    """The page with *data* embedded (see :func:`isc_reporter.html_page.render`)."""
+    return html_page.render(TEMPLATE, data, data.get("title", ""))
 
 
 def write_html(path: str, result: Result, title: str = "") -> str:

@@ -108,6 +108,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
   .layout { grid-template-columns: minmax(0, 1fr); }
   .side { max-height: 45vh; border-right: 0; border-bottom: 1px solid var(--line); }
 }
+/*__REPORT_CSS__*/
 </style>
 </head>
 <body>
@@ -132,17 +133,24 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     <div class="toolbar">
       <div class="crumb" id="crumb"></div>
       <div class="tools">
-        <button id="back" title="Back to the map of the transforms">&larr; Map</button>
-        <button id="chain" title="Show only what the selected box depends on and what depends on it">Only its chain</button>
-        <button id="direction" title="Change the direction of the diagram"></button>
-        <button id="expand" title="Show every step">Expand all</button>
-        <button id="collapse" title="Show only the first step">Collapse</button>
-        <button id="zoom-in" title="Zoom in">+</button>
-        <button id="zoom-out" title="Zoom out">&minus;</button>
-        <button id="fit" title="Show the whole diagram">Fit</button>
-        <button id="download" title="Save this diagram as an SVG image">Download SVG</button>
+        <div class="tool-group" role="group" aria-label="View">
+          <button id="back" title="Back to the map of the transforms">&larr; Map</button>
+          <button id="chain" aria-pressed="false" title="Show only what the selected box depends on and what depends on it">Only its chain</button>
+          <button id="direction" title="Change the direction of the diagram"></button>
+          <button id="expand" title="Show every step">Expand all</button>
+          <button id="collapse" title="Show only the first step">Collapse</button>
+        </div>
+        <div class="tool-group seg" role="group" aria-label="Zoom">
+          <button id="zoom-in" title="Zoom in">+</button>
+          <button id="zoom-out" title="Zoom out">&minus;</button>
+          <button id="fit" title="Show the whole diagram">Fit</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="Export">
+          <button id="download" title="Save this diagram as an SVG image">Download SVG</button>
+        </div>
       </div>
     </div>
+    <div class="summary" id="summary" aria-label="Summary"></div>
     <svg id="diagram" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagram">
       <style>
         .box { fill: var(--box, #ffffff); stroke: var(--line, #cfd8dc); stroke-width: 1; }
@@ -193,6 +201,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
 </div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
+/*__REPORT_JS__*/
 (function () {
   "use strict";
   var DATA = JSON.parse(document.getElementById("data").textContent);
@@ -218,8 +227,13 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     uses: "uses: the mapping of an identity attribute calls the transform",
     reads: "reads: the transform reads an identity attribute"
   };
+  // The filters of the side list, from the summary bar, and the tab each one belongs to.
+  var FILTERS = {
+    warnings: ["attributes", "identity attributes with warnings"], missing: ["map", "named transforms not found"],
+    circular: ["map", "named transforms in a circular dependency"], unused: ["map", "named transforms not used"]
+  };
   var state = {
-    tab: "map", mode: "map", profile: "", query: "", focus: null, chainOnly: false,
+    tab: "map", mode: "map", profile: "", query: "", focus: null, chainOnly: false, filter: null,
     current: null, collapsed: {}, selected: "0", layout: null, direction: "lr", chosen: false
   };
   var zoom = { k: 1, x: 0, y: 0 };
@@ -314,6 +328,43 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
   }
   function attributeOf(node) { return attributes[node.profile + "\u0000" + node.label]; }
 
+  // The boxes in a circular dependency: those of a strongly connected group of more than one, or that
+  // depend on themselves (Tarjan).
+  var circular = {};
+  (function () {
+    var next = 0, order = {}, low = {}, stack = [], open = {};
+    function connect(id) {
+      order[id] = low[id] = next++;
+      stack.push(id);
+      open[id] = true;
+      graph.deps[id].forEach(function (dep) {
+        if (order[dep.id] == null) { connect(dep.id); low[id] = Math.min(low[id], low[dep.id]); }
+        else if (open[dep.id]) low[id] = Math.min(low[id], order[dep.id]);
+      });
+      if (low[id] !== order[id]) return;
+      var group = [], member;
+      do { member = stack.pop(); open[member] = false; group.push(member); } while (member !== id);
+      if (group.length > 1 || graph.deps[id].some(function (dep) { return dep.id === id; })) {
+        group.forEach(function (m) { circular[m] = true; });
+      }
+    }
+    Object.keys(graph.nodes).forEach(function (id) { if (order[id] == null) connect(id); });
+  })();
+  function warned(attribute) {
+    return attribute.checks.filter(function (c) { return c.severity === "Warning"; }).length;
+  }
+  function isNamed(node) { return node.kind !== "attribute"; }
+  function unused(node) { return node.kind === "transform" && !node.usedIn.length; }
+  function matches(node, filter) {
+    return filter === "missing" ? node.kind === "missing" : filter === "unused" ? unused(node) :
+      filter === "circular" ? isNamed(node) && !!circular[node.id] : true;
+  }
+  function statusPills(node) {
+    return [node.kind === "missing" ? UI.pill("not found", "warn") : null,
+            unused(node) ? UI.pill("not used", "amber") : null,
+            circular[node.id] ? UI.pill("circular", "warn", "In a circular dependency") : null].filter(Boolean);
+  }
+
   // -- header, legend and list --------------------------------------------------------------------------
 
   function renderHeader() {
@@ -348,55 +399,113 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     var list = $("list");
     list.replaceChildren();
     var query = state.query.trim().toLowerCase();
+    var filter = state.filter && FILTERS[state.filter][0] === state.tab ? state.filter : null;
     $("profile").hidden = state.tab !== "attributes";
+    if (filter) {
+      list.append(el("div", { class: "filter-note" }, el("span", { text: "Only the " + FILTERS[filter][1] }),
+                     el("button", { type: "button", text: "Show all", onclick: function () { setFilter(null); } })));
+    }
     if (state.tab === "map") {
-      var nodes = DATA.graph.nodes.filter(function (n) { return !query || n.search.indexOf(query) >= 0; });
-      var named = nodes.filter(function (n) { return n.kind !== "attribute"; }).sort(byLabel);
-      var linked = nodes.filter(function (n) { return n.kind === "attribute"; }).sort(byLabel);
-      if (named.length) list.append(el("div", { class: "group", text: "Named transforms" }));
-      named.forEach(function (node) {
-        var missing = node.kind === "missing", unused = !node.usedIn.length;
-        var note = missing ? "not found in the tenant or export" :
-          unused ? "not used by any identity profile" : "used in " + node.usedIn.join(", ");
-        list.append(listItem(node, missing ? "not found" : node.type || "", note,
-                             missing || unused ? "b-warn" : "m-named-transform"));
+      var nodes = DATA.graph.nodes.filter(function (n) {
+        return (!query || n.search.indexOf(query) >= 0) && matches(n, filter);
       });
+      var named = nodes.filter(isNamed).sort(byLabel);
+      var linked = filter ? [] : nodes.filter(function (n) { return !isNamed(n); }).sort(byLabel);
+      if (named.length) list.append(el("div", { class: "group", text: "Named transforms" }));
+      named.forEach(function (node) { list.append(listItem(node)); });
       if (linked.length) list.append(el("div", { class: "group", text: "Identity attributes linked to them" }));
-      linked.forEach(function (node) { list.append(listItem(node, node.profile, node.mapping, "b-attribute")); });
+      linked.forEach(function (node) { list.append(listItem(node)); });
     } else {
       DATA.profiles.forEach(function (profile, index) {
         if (state.profile !== "" && String(index) !== state.profile) return;
-        var shown = profile.attributes.filter(function (a) { return !query || a.search.indexOf(query) >= 0; });
+        var shown = profile.attributes.filter(function (a) {
+          return (!query || a.search.indexOf(query) >= 0) && (filter !== "warnings" || warned(a));
+        });
         if (!shown.length) return;
         list.append(el("div", { class: "group", text: profile.name + (profile.source ? " · " + profile.source : "") }));
         shown.forEach(function (attribute) {
           var on = state.mode === "detail" && state.current && state.current.attribute === attribute;
+          var count = warned(attribute);
           list.append(el("button", { class: "item" + (on ? " on" : ""), onclick: function () { openAttribute(attribute); } },
             el("span", { class: "name", text: attribute.name }),
             el("span", { class: "badge m-" + slug(attribute.mapping), text: attribute.mapping }),
-            attribute.displayName ? el("span", { class: "note", text: attribute.displayName }) : null));
+            count || attribute.displayName ?
+              el("span", { class: "note" }, count ? UI.warnings(count) : null, attribute.displayName || "") : null));
         });
       });
     }
-    if (!list.children.length) {
+    if (!list.querySelector(".item")) {
       list.append(el("p", { class: "empty", text: state.tab === "map" && !DATA.graph.nodes.length ?
         "No named transform in these identity profiles." : "Nothing matches." }));
     }
   }
 
-  function listItem(node, badge, note, style) {
-    var on = state.mode === "map" && state.focus === node.id;
-    return el("button", { class: "item" + (on ? " on" : ""), onclick: function () { focusNode(node.id, true); } },
-      el("span", { class: "name", text: node.label }),
-      el("span", { class: "badge " + style, text: badge }),
-      el("span", { class: "note", text: note }));
+  // A box of the map in the list: a dot of its colour, its type (or profile), and what is wrong with it.
+  function listItem(node) {
+    var on = state.mode === "map" && state.focus === node.id, kind = MAP_KINDS[node.kind] || "named";
+    var attribute = !isNamed(node);
+    var note = attribute ? node.mapping : node.kind === "missing" ? "not in the tenant or the export" :
+      !node.usedIn.length ? "no identity profile uses it" : "used in " + node.usedIn.join(", ");
+    var line = el("span", { class: "note" });
+    statusPills(node).forEach(function (pill) { line.append(pill); });
+    line.append(note);
+    var tag = attribute ? node.profile : node.type;
+    return el("button", { class: "item" + (on ? " on" : ""), title: node.label + ": " + note,
+                          onclick: function () { focusNode(node.id, true); } },
+      el("span", { class: "name" }, el("span", { class: "dot", style: "background:" + KINDS[kind][1] }), node.label),
+      tag ? el("span", { class: "tag" + (attribute ? "" : " code"), text: tag }) : el("span"),
+      line);
   }
 
   function setTab(tab) {
     state.tab = tab;
+    if (state.filter && FILTERS[state.filter][0] !== tab) state.filter = null;
     $("tab-map").classList.toggle("on", tab === "map");
     $("tab-attributes").classList.toggle("on", tab === "attributes");
     renderList();
+    renderSummary();
+  }
+
+  // Shows only the boxes or attributes of *filter* in the list (null: all of them), on the tab it belongs to.
+  function setFilter(filter) {
+    state.filter = filter;
+    var tab = filter ? FILTERS[filter][0] : state.tab;
+    if (tab === state.tab) { renderList(); renderSummary(); return; }
+    setTab(tab);
+    if (tab === "map" && state.mode !== "map") { showMap(true); renderMapDetails(state.focus); }
+  }
+
+  function renderSummary() {
+    var named = DATA.graph.nodes.filter(isNamed), every = [];
+    DATA.profiles.forEach(function (profile) { every = every.concat(profile.attributes); });
+    var counts = {
+      warnings: every.filter(function (a) { return warned(a) > 0; }).length,
+      missing: named.filter(function (n) { return n.kind === "missing"; }).length,
+      circular: named.filter(function (n) { return circular[n.id]; }).length,
+      unused: named.filter(unused).length
+    };
+    var labels = { warnings: "attributes with warnings", missing: "transforms not found",
+                   circular: "in a circular dependency", unused: "transforms not used" };
+    var items = [];
+    Object.keys(counts).forEach(function (key) {
+      if (!counts[key]) return;
+      var on = state.filter === key;
+      items.push({ value: counts[key], label: labels[key], tone: key === "unused" ? "amber" : "warn", on: on,
+                   title: on ? "Show every item again" : "Show only the " + FILTERS[key][1],
+                   onclick: function () { setFilter(on ? null : key); } });
+    });
+    if (!items.length) items.push({ value: 0, label: "problems found", tone: "ok" });
+    items.push({ value: named.length, label: named.length === 1 ? "named transform" : "named transforms",
+                 onclick: function () { showAll("map"); } },
+               { value: every.length, label: "identity attributes", onclick: function () { showAll("attributes"); } },
+               { value: DATA.profiles.length, label: DATA.profiles.length === 1 ? "identity profile" : "identity profiles" });
+    UI.summary($("summary"), items);
+  }
+
+  function showAll(tab) {
+    state.filter = null;
+    setTab(tab);
+    if (tab === "map" && state.mode !== "map") { showMap(true); renderMapDetails(state.focus); }
   }
 
   function setHash(hash) {
@@ -408,6 +517,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     $("back").hidden = map || state.tab !== "map";
     $("chain").hidden = !map;
     $("chain").classList.toggle("on", state.chainOnly);
+    $("chain").setAttribute("aria-pressed", String(state.chainOnly));
     ["direction", "expand", "collapse"].forEach(function (id) { $(id).hidden = map; });
     $("hint").textContent = map ?
       "Read from left to right: each named transform comes after what it depends on. Click a box to light up " +
@@ -783,12 +893,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
 
   // -- details panel ------------------------------------------------------------------------------------------
 
-  function field(box, title, value) {
-    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return;
-    var content = value instanceof Node ? (value.tagName === "DD" ? value : el("dd", {}, value)) :
-      el("dd", { text: value });
-    box.append(el("dl", { class: "field" }, el("dt", { text: title }), content));
-  }
+  function field(box, title, value) { UI.field(box, title, value); }
 
   function links(items, label, action) {
     if (!items.length) return null;
@@ -800,10 +905,31 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     return wrap;
   }
 
-  function header(box, kind, title) {
+  function header(box, kind, title, pills) {
     box.append(el("span", { class: "kindtag", text: KINDS[kind][0],
                             style: "background:" + KINDS[kind][1] + ";color:#fff" }));
-    box.append(el("h2", { text: title }));
+    UI.head(box, title, null, pills);
+  }
+
+  // A row of buttons, left out when none is given.
+  function actions(box) {
+    var row = el("div", { class: "actions" });
+    for (var i = 1; i < arguments.length; i++) if (arguments[i]) row.append(arguments[i]);
+    if (row.children.length) box.append(row);
+  }
+
+  // "name: value" lines, the names in monospace.
+  function keyed(lines) {
+    return lines.map(function (line) {
+      var cut = line.indexOf(": ");
+      return cut > 0 ? el("span", {}, el("span", { class: "code k", text: line.slice(0, cut) }), ": " + line.slice(cut + 2)) :
+        line;
+    });
+  }
+
+  function byWarnings(checks) {
+    return checks.filter(function (c) { return c.severity === "Warning"; })
+      .concat(checks.filter(function (c) { return c.severity !== "Warning"; }));
   }
 
   function nodeLinks(list, kind) {
@@ -815,84 +941,114 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
   }
 
   function renderMapDetails(id) {
-    var box = $("details");
+    var box = $("details"), part;
     box.replaceChildren();
     if (!id) {
-      box.append(el("h2", { text: "How the named transforms depend on each other" }));
-      box.append(el("p", { text: "Each box is a named transform, or an identity attribute of a profile that links " +
+      UI.head(box, "How the named transforms depend on each other");
+      part = UI.section(box, "How to read it");
+      part.append(el("p", { text: "Each box is a named transform, or an identity attribute of a profile that links " +
         "transforms. A box comes after what it depends on: the transforms it calls, and the identity attributes it " +
         "reads, which other transforms compute." }));
-      box.append(el("p", { text: "Click a box to light up everything it depends on and everything that depends " +
+      part.append(el("p", { text: "Click a box to light up everything it depends on and everything that depends " +
         "on it, then 'Only its chain' to see nothing else." }));
+      var problems = DATA.graph.nodes.filter(function (n) { return isNamed(n) && statusPills(n).length; }).sort(byLabel);
+      if (problems.length) {
+        part = UI.section(box, "Points to check");
+        var list = el("ul", { class: "checklist" });
+        problems.slice(0, 12).forEach(function (node) {
+          var item = el("li", { class: "pick", tabindex: "0", onclick: function () { focusNode(node.id, true); },
+                                onkeydown: function (event) { if (event.key === "Enter") focusNode(node.id, true); } });
+          var pills = el("span", { class: "pills" });
+          statusPills(node).forEach(function (pill) { pills.append(pill); });
+          item.append(el("span", { class: "what", text: node.label }), pills);
+          list.append(item);
+        });
+        part.append(list);
+      }
       return;
     }
     var node = graph.nodes[id];
     if (node.kind === "attribute") {
-      header(box, "attribute", node.label);
       var attribute = attributeOf(node);
-      field(box, "Identity profile", node.profile);
-      field(box, "Mapping", node.mapping);
-      if (attribute) field(box, "In plain words", attribute.explanation);
-      field(box, "Uses the named transforms", nodeLinks(graph.deps[id], "uses"));
-      field(box, "Read by the named transforms", nodeLinks(graph.users[id], "reads"));
-      if (attribute) {
-        box.append(el("button", { text: "How it is computed, step by step", onclick: function () {
-          setTab("attributes");
-          openAttribute(attribute);
-        } }));
+      header(box, "attribute", node.label, attribute && warned(attribute) ? [UI.warnings(warned(attribute))] : []);
+      actions(box, attribute ? el("button", { type: "button", text: "How it is computed, step by step", onclick: function () {
+        setTab("attributes");
+        openAttribute(attribute);
+      } }) : null);
+      part = UI.section(box, "Overview");
+      field(part, "Identity profile", node.profile);
+      field(part, "Mapping", node.mapping);
+      part = UI.section(box, "Logic");
+      if (attribute) field(part, "In plain words", attribute.explanation);
+      part = UI.section(box, "Relationships");
+      field(part, "Uses the named transforms", nodeLinks(graph.deps[id], "uses"));
+      field(part, "Read by the named transforms", nodeLinks(graph.users[id], "reads"));
+      if (attribute && attribute.checks.length) {
+        part = UI.section(box, "Points to check");
+        part.append(UI.checklist(byWarnings(attribute.checks)));
       }
+      UI.tidy(box);
       return;
     }
-    header(box, node.kind === "missing" ? "missing" : "named", node.label);
-    field(box, "What it does", node.what);
-    field(box, "Calls", nodeLinks(graph.deps[id], "calls"));
-    field(box, "Reads the identity attributes", nodeLinks(graph.deps[id], "reads"));
-    field(box, "Called by", nodeLinks(graph.users[id], "calls"));
-    field(box, "Used by the identity attributes", nodeLinks(graph.users[id], "uses"));
-    field(box, "Used in", node.usedIn.length ? node.usedIn.join(", ") : "no identity profile");
-    var up = Object.keys(closure(id, graph.deps)).length - 1, down = Object.keys(closure(id, graph.users)).length - 1;
-    field(box, "Chain", up + " box(es) it depends on and " + down + " that depend on it, directly or not");
     var transform = transforms[node.label];
-    if (transform && transform.type) {
-      box.append(el("button", { text: "Show its steps", onclick: function () { openTransform(transform); } }));
-      field(box, "Definition (JSON)", el("pre", { text: transform.definition }));
+    header(box, node.kind === "missing" ? "missing" : "named", node.label, statusPills(node));
+    actions(box, transform && transform.type ?
+      el("button", { type: "button", text: "Show its steps", onclick: function () { openTransform(transform); } }) : null);
+    part = UI.section(box, "Overview");
+    field(part, "What it does", node.what);
+    field(part, "Used in", node.usedIn.length ? node.usedIn.join(", ") : "no identity profile");
+    part = UI.section(box, "Relationships");
+    field(part, "Calls", nodeLinks(graph.deps[id], "calls"));
+    field(part, "Reads the identity attributes", nodeLinks(graph.deps[id], "reads"));
+    field(part, "Called by", nodeLinks(graph.users[id], "calls"));
+    field(part, "Used by the identity attributes", nodeLinks(graph.users[id], "uses"));
+    var up = Object.keys(closure(id, graph.deps)).length - 1, down = Object.keys(closure(id, graph.users)).length - 1;
+    field(part, "Chain", up + " box(es) it depends on and " + down + " that depend on it, directly or not" +
+          (circular[id] ? "; it depends on itself through them" : ""));
+    if (transform && transform.type && transform.definition) {
+      part = UI.section(box, "Definition");
+      part.append(UI.codeBlock("JSON definition", transform.definition));
     }
+    UI.tidy(box);
   }
 
   function renderStepDetails(item) {
-    var box = $("details");
+    var box = $("details"), part;
     box.replaceChildren();
     var current = state.current;
     var node = item ? item.node : current.tree, root = !item || item.id === "0";
     var kind = KINDS[node.kind] ? node.kind : "transform";
-    header(box, kind, node.label);
-    var onMap = null;
-    if (root && current.attribute) {
-      var attribute = current.attribute, profile = DATA.profiles[attribute.profileIndex];
-      field(box, "Identity profile", profile.name + (profile.source ? " (authoritative source " + profile.source + ")" : ""));
-      field(box, "Display name", attribute.displayName);
-      field(box, "Mapping", attribute.mapping);
-      field(box, "In plain words", attribute.explanation);
-      field(box, "Also used in", attribute.usedIn);
+    var attribute = root ? current.attribute : null, onMap = null;
+    if (attribute) onMap = "a:" + DATA.profiles[attribute.profileIndex].name + "/" + attribute.name;
+    else if (root && current.transform) onMap = "t:" + current.transform.name;
+    else if (kind === "named" || kind === "missing") onMap = "t:" + node.label;
+    header(box, kind, node.label, attribute && warned(attribute) ? [UI.warnings(warned(attribute))] :
+           onMap && graph.nodes[onMap] ? statusPills(graph.nodes[onMap]) : []);
+    actions(box, onMap && graph.nodes[onMap] ?
+      el("button", { type: "button", text: "See it on the transform map", onclick: function () { focusNode(onMap, true); } }) :
+      null);
+    if (attribute) {
+      var profile = DATA.profiles[attribute.profileIndex];
+      part = UI.section(box, "Overview");
+      field(part, "Identity profile", profile.name + (profile.source ? " (authoritative source " + profile.source + ")" : ""));
+      field(part, "Display name", attribute.displayName);
+      field(part, "Mapping", attribute.mapping);
+      part = UI.section(box, "Logic");
+      field(part, "In plain words", attribute.explanation);
+      part = UI.section(box, "Relationships");
+      field(part, "Also used in", attribute.usedIn);
       if (attribute.checks.length) {
-        var list = el("ul");
-        attribute.checks.forEach(function (check) {
-          list.append(el("li", { class: "check-" + check.severity,
-                                 text: check.severity + ": " + check.check + ". " + check.details }));
-        });
-        field(box, "Points to check", list);
+        part = UI.section(box, "Points to check");
+        part.append(UI.checklist(byWarnings(attribute.checks)));
       }
-      onMap = "a:" + profile.name + "/" + attribute.name;
     } else {
-      if (!root) field(box, "Place in the next step", node.role);
-      field(box, "What it does", node.what);
-      field(box, "Options", node.details ? node.details.split("; ").join("\n") : "");
-      if (root && current.transform) onMap = "t:" + current.transform.name;
-      else if (kind === "named" || kind === "missing") onMap = "t:" + node.label;
+      part = UI.section(box, "Overview");
+      if (!root) field(part, "Place in the next step", node.role);
+      field(part, "What it does", node.what);
+      part = UI.section(box, "Options");
+      field(part, "Set on this step", node.details ? keyed(node.details.split("; ")) : "");
     }
-    if (onMap && graph.nodes[onMap]) {
-      box.append(el("button", { text: "See it on the transform map", onclick: function () { focusNode(onMap, true); } }));
-    }
+    UI.tidy(box);
   }
 
   // -- SVG download -------------------------------------------------------------------------------------------
@@ -972,6 +1128,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
 
   renderHeader();
   renderList();
+  renderSummary();
   if (!openFromHash()) {
     if (DATA.graph.nodes.length) {
       showMap(true);

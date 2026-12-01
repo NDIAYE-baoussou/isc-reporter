@@ -13,7 +13,7 @@ store of the computer (Windows Credential Manager, macOS Keychain, Secret Servic
 
 The scopes and user levels come from SailPoint's API specification
 ([sailpoint-oss/api-specs](https://github.com/sailpoint-oss/api-specs), `idn/apis/*/paths`), read
-on 2026-10-28 (2026-11-02 for those of `sources`). SailPoint can change them: the API reference
+on 2026-10-28 (2026-11-02 for those of `sources`, 2026-11-30 for those of `workflow-doc`). SailPoint can change them: the API reference
 is authoritative. For every endpoint, the specification also lists the matching `:manage` scope
 next to the `:read` one shown here.
 
@@ -34,6 +34,8 @@ next to the `:read` one shown here.
 | `lifecycle --from` | no tenant access (reads exported JSON or a snapshot) | none |
 | `source-doc` | `ORG_ADMIN` | the scopes of `sources`, and `idn:source-schema:read`, `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:role-unchecked:read`, `idn:segment:read`, `idn:access-profile:read`, `idn:sod-policy:read`, `sp:workflow:read`, `idn:rule-management-connector:read`, `idn:password-policy:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
 | `source-doc --from` | no tenant access (reads exported JSON or a snapshot) | none |
+| `workflow-doc` | `ORG_ADMIN` | `sp:workflow:read` (the workflows and the workflow library), `sp:workflow-execution:read` (their recent runs), `idn:sources:read`, `idn:role-unchecked:read`, `idn:access-profile:read`, `idn:workgroup:read`, `sp:forms:read`, `idn:rule-management-connector:read`, `idn:identity-profile-attribute:read`, `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
+| `workflow-doc --from` | no tenant access (reads exported JSON or a snapshot) | none |
 | `transforms` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:transform:read`, `idn:sources:read`, `idn:provisioning-policy:read` |
 | `transforms --from` | no tenant access (reads exported JSON) | none |
 | `migration` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:identity-profile-lifecycle-state:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:source-schema:read`, `idn:provisioning-policy:read`, `idn:role-unchecked:read`, `idn:access-profile:read`, `idn:segment:read`, `idn:rule-management-connector:read`, `sp:workflow:read`, `idn:sod-policy:read`, `idn:password-policy:read`, `sp:search:read` |
@@ -86,6 +88,13 @@ from the documented ones. Identity profiles, lifecycle states, roles, segments, 
 policies, workflows, connector rules and password policies are read type by type. What cannot be read
 is listed in the *Settings* and *Checks* sheets, and the rest of the documentation is still produced.
 
+**Objects in `workflow-doc`.** The workflows are read in one call, the actions, triggers and operators of the workflow library
+in three, and the 20 most recent runs of each documented workflow in one call each. To check that the objects a
+workflow names exist, sources, roles, access profiles, governance groups, forms, connector rules, identity attributes,
+identity profiles and their lifecycle states are read type by type. What cannot be read is listed in the *Settings* and
+*Checks* sheets: the objects of that type are then shown as "not checked", and the rest of the documentation is still
+produced. Secrets in the workflows (passwords, tokens, client secrets, keys in URLs) are hidden before anything is written.
+
 **Objects in `lifecycle`.** Lifecycle states are read profile by profile, and provisioning policies
 source by source; roles, segments, workflows and connector rules are read type by type. What cannot be
 read is listed in the *Settings* and *Checks* sheets, its uses of the states are missing from *Used
@@ -125,23 +134,26 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
 | `GET /certifications/v1/{id}/decision-summary` | `campaigns` (not with `--no-summaries`) | `idn:campaign:read` | `ORG_ADMIN`, `CERT_ADMIN` |
 | `GET /certifications/v1/{id}/access-review-items` | `campaigns --items` | `idn:campaign:read` | `ORG_ADMIN`, `CERT_ADMIN` |
 | `GET /campaign-filters/v1` | `campaigns` | `idn:campaign-filter:manage` | not stated |
-| `GET /identity-profiles/v1` | `mappings`, `attribute`, `transforms`, `migration`, `leavers`, `externals`, `snapshot` | `idn:identity-profile:read` | `ORG_ADMIN`, `API` |
+| `GET /identity-profiles/v1` | `mappings`, `attribute`, `transforms`, `migration`, `leavers`, `externals`, `workflow-doc`, `snapshot` | `idn:identity-profile:read` | `ORG_ADMIN`, `API` |
 | `GET /transforms/v1` | `mappings`, `attribute`, `transforms`, `migration`, `snapshot` | `idn:transform:read` | `ORG_ADMIN` |
-| `GET /identity-attributes/v1` | `mappings`, `attribute`, `migration`, `snapshot` | `idn:identity-profile-attribute:read` | not stated |
-| `GET /sources/v1` | `mappings`, `attribute`, `transforms`, `migration`, `analyze-before-sync`, `leavers`, `externals`, `snapshot`, `sources` | `idn:sources:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `ROLE_SUBADMIN` |
+| `GET /identity-attributes/v1` | `mappings`, `attribute`, `migration`, `workflow-doc`, `snapshot` | `idn:identity-profile-attribute:read` | not stated |
+| `GET /sources/v1` | `mappings`, `attribute`, `transforms`, `migration`, `analyze-before-sync`, `leavers`, `externals`, `workflow-doc`, `snapshot`, `sources` | `idn:sources:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `ROLE_SUBADMIN` |
 | `GET /sources/v1/{sourceId}/schemas` | `migration`, `snapshot` | `idn:source-schema:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN` |
 | `GET /sources/v1/{sourceId}/provisioning-policies` | `mappings`, `attribute`, `transforms`, `migration`, `analyze-before-sync`, `snapshot`, `sources` | `idn:provisioning-policy:read` | `ORG_ADMIN` |
-| `GET /identity-profiles/v1/{identity-profile-id}/lifecycle-states` | `leavers`, `attribute` (`cloudLifecycleState`), `externals`, `mappings`, `migration`, `snapshot` | `idn:identity-profile-lifecycle-state:read` | `ORG_ADMIN` |
+| `GET /identity-profiles/v1/{identity-profile-id}/lifecycle-states` | `leavers`, `attribute` (`cloudLifecycleState`), `externals`, `mappings`, `migration`, `workflow-doc`, `snapshot` | `idn:identity-profile-lifecycle-state:read` | `ORG_ADMIN` |
 | `GET /sources/v1/{id}/correlation-config` | `migration`, `attribute`, `snapshot`, `sources` | `idn:sources:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN` |
-| `GET /roles/v1` | `migration`, `attribute`, `role-impact`, `snapshot` | `idn:role-unchecked:read` (or `idn:role-checked:read`) | `ORG_ADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN` |
+| `GET /roles/v1` | `migration`, `attribute`, `role-impact`, `workflow-doc`, `snapshot` | `idn:role-unchecked:read` (or `idn:role-checked:read`) | `ORG_ADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN` |
 | `GET /roles/v1/{roleId}/dimensions` | `migration`, `attribute`, `snapshot` (dynamic roles) | `idn:role-unchecked:read` (or `idn:role-checked:read`) | `ORG_ADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN` |
 | `GET /roles/v1/{id}/assigned-identities` | `role-impact` | `idn:role-unchecked:read` (or `idn:role-checked:read`) | not stated |
 | `GET /segments/v1` | `migration`, `attribute`, `snapshot` | `idn:segment:read` | `ORG_ADMIN` |
-| `GET /access-profiles/v1` | `migration`, `snapshot` | `idn:access-profile:read` | `ORG_ADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN`, `SOURCE_ADMIN` |
-| `GET /connector-rules/v1` | `migration`, `snapshot` | `idn:rule-management-connector:read` | `ORG_ADMIN` |
-| `GET /workflows/v1` | `migration`, `attribute`, `snapshot` | `sp:workflow:read` | not stated |
+| `GET /access-profiles/v1` | `migration`, `workflow-doc`, `snapshot` | `idn:access-profile:read` | `ORG_ADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN`, `SOURCE_ADMIN` |
+| `GET /connector-rules/v1` | `migration`, `workflow-doc`, `snapshot` | `idn:rule-management-connector:read` | `ORG_ADMIN` |
+| `GET /workflows/v1` | `migration`, `attribute`, `workflow-doc`, `snapshot` | `sp:workflow:read` | `ORG_ADMIN` |
+| `GET /workflow-library/v1/actions`, `/triggers`, `/operators` | `workflow-doc` (names and descriptions of the actions and triggers) | `sp:workflow:read` | not stated (triggers: `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`) |
+| `GET /workflows/v1/{id}/executions` | `workflow-doc` | `sp:workflow-execution:read` | `ORG_ADMIN` |
+| `GET /form-definitions/v1` | `workflow-doc` | `sp:forms:read` | `ORG_ADMIN` |
 | `GET /sod-policies/v1` | `migration`, `snapshot` | `idn:sod-policy:read` | `ORG_ADMIN`, `SOD_POLICY_ADMIN` |
-| `GET /workgroups/v1` | `snapshot` | `idn:workgroup:read` | `ORG_ADMIN` |
+| `GET /workgroups/v1` | `workflow-doc`, `snapshot` | `idn:workgroup:read` | `ORG_ADMIN` |
 | `GET /password-policies/v1` | `migration`, `snapshot` | `idn:password-policy:read` | not stated |
 | `GET /accounts/v1` | `analyze-before-sync`, `externals`, `role-impact` (account criteria), `sources` (counts only, with `count=true`) | `idn:accounts:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `HELPDESK` |
 | `GET /non-employee-sources/v1` | `externals` | `idn:nelm:read` | `ORG_ADMIN` |
@@ -170,6 +182,6 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
   policies, schedule, correlation, attribute synchronization, last aggregation and two account
   counts), one with `--quick`. `attribute` reads every identity matching `--query` (all by default), only the fields it needs, in pages of 250, and the provisioning policies and correlation of each source. `role-impact` reads every identity matching `--query` (all
   by default) with its access, in pages of 250, and every account of the sources its account
-  criteria read.
+  criteria read. `workflow-doc` reads the recent runs of each workflow it documents, one call each.
   Narrow large tenants with each command's options (`--query`, `--max-identities`, `--campaign`,
   `--no-summaries`...).

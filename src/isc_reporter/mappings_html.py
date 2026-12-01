@@ -10,14 +10,11 @@ as JSON.
 
 from __future__ import annotations
 
-import html
 import json
-from importlib import resources
 
-from isc_reporter import dashboard, identity_profiles, transform_graph, transform_tree
+from isc_reporter import dashboard, html_page, identity_profiles, transform_graph, transform_tree
 
 TEMPLATE = "templates/mappings.html"
-DATA_MARKER = '<script id="data" type="application/json">__DATA__</script>'
 
 
 def page_data(profiles: list[dict], transforms: dict[str, dict] | None = None,
@@ -67,13 +64,8 @@ def page_data(profiles: list[dict], transforms: dict[str, dict] | None = None,
 
 
 def render(data: dict, title: str = "Identity attribute mappings") -> str:
-    """The page, with *data* embedded. ``<``, ``>`` and ``&`` are escaped in the JSON, so that no value
-    can end the script element."""
-    template = resources.files("isc_reporter").joinpath(TEMPLATE).read_text(encoding="utf-8")
-    payload = (json.dumps(data, ensure_ascii=False)
-               .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026"))
-    page, marker, script = template.partition(DATA_MARKER)
-    return page.replace("__TITLE__", html.escape(title)) + marker.replace("__DATA__", payload) + script
+    """The page, with *data* embedded (see :func:`isc_reporter.html_page.render`)."""
+    return html_page.render(TEMPLATE, data, title)
 
 
 def write_html(path: str, profiles: list[dict], transforms: dict[str, dict] | None = None,

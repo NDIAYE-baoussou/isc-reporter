@@ -123,6 +123,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
   .layout { display: block; }
   .panel > section { break-inside: avoid; }
 }
+/*__REPORT_CSS__*/
 </style>
 </head>
 <body>
@@ -142,13 +143,18 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     <div class="toolbar">
       <div class="crumb" id="crumb"></div>
       <div class="tools">
-        <button id="show-all" class="on" title="Show every transition">All transitions</button>
-        <button id="show-time" title="Only the transitions made when a date is reached">On a date</button>
-        <button id="show-data" title="Only the transitions made when source data changes">On a data change</button>
-        <button id="download" title="Save this map as an SVG image">Download SVG</button>
-        <button id="print" title="Print this profile">Print</button>
+        <div class="tool-group seg" role="group" aria-label="Transitions shown">
+          <button id="show-all" class="on" aria-pressed="true" title="Show every transition">All transitions</button>
+          <button id="show-time" aria-pressed="false" title="Only the transitions made when a date is reached">On a date</button>
+          <button id="show-data" aria-pressed="false" title="Only the transitions made when source data changes">On a data change</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="Export">
+          <button id="download" title="Save this map as an SVG image">Download SVG</button>
+          <button id="print" title="Print this profile">Print</button>
+        </div>
       </div>
     </div>
+    <div class="summary" id="summary" aria-label="Summary"></div>
     <div class="canvas">
       <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Lifecycle map">
         <style>
@@ -186,14 +192,16 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
 </div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
+/*__REPORT_JS__*/
 (function () {
   "use strict";
   var DATA = JSON.parse(document.getElementById("data").textContent);
   var NS = "http://www.w3.org/2000/svg";
   var COLOURS = { time: "#1e88e5", data: "#455a64", both: "#6a1b9a", ghost: "#d81b60" };
   var TABS = [["rules", "How the state is given"], ["transitions", "Transitions"], ["states", "What each state does"],
-              ["usages", "Used by"], ["checks", "Checks"]];
-  var state = { profile: 0, query: "", filter: "all", tab: "rules", selected: null };
+              ["roles", "Roles"], ["usages", "Used by"], ["checks", "Checks"]];
+  var ROLE_COLUMNS = ["Role", "Enabled", "Gets it in", "With its other conditions in", "Left out", "Criteria"];
+  var state = { profile: 0, query: "", filter: "all", tab: "rules", selected: null, severity: "all" };
 
   function $(id) { return document.getElementById(id); }
   function el(tag, props) {
@@ -260,16 +268,19 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
       list.append(el("button", { class: "item" + (index === state.profile ? " on" : ""),
                                  onclick: function () { openProfile(index); } },
         el("span", { class: "name", text: p.name }),
-        el("span", { class: "badge" + (count ? " warn" : ""), text: count ? count + " warning(s)" : names.length + " states" }),
+        count ? UI.warnings(count) : el("span", { class: "badge", text: names.length + " states" }),
         el("span", { class: "note", text: (p.source ? p.source + " · " : "") + p.transitions.length + " transition(s)" })));
       if (index !== state.profile) return;
       (query ? matching : names).forEach(function (s) {
         var node = nodeOf(s.technical);
         var on = state.selected && state.selected.kind === "state" && state.selected.id === s.technical;
-        list.append(el("button", { class: "item state" + (on ? " on" : ""), onclick: function () { select("state", s.technical); } },
+        var off = s.enabled !== "yes";
+        list.append(el("button", { class: "item state" + (on ? " on" : "") + (off ? " off" : ""),
+                                   onclick: function () { select("state", s.technical); } },
           el("span", { class: "name" }, el("span", { class: "dot", style: "background:#" + (node ? node.band : "90a4ae") }),
              s.name),
-          el("span", { class: "badge", text: s.enabled === "yes" ? (s.identities != null ? Number(s.identities).toLocaleString() : s.technical) : "disabled" })));
+          off ? UI.pill("disabled", "off") :
+            el("span", { class: "badge", text: s.identities != null ? Number(s.identities).toLocaleString() : s.technical })));
       });
     });
     if (list.children.length === 1) list.append(el("p", { class: "empty", text: "Nothing matches." }));
@@ -357,153 +368,239 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
     });
   }
 
+  // -- the summary bar --------------------------------------------------------------------------------------
+
+  // Opens a tab, with the checks of *severity* when it is the Checks tab.
+  function showTab(tab, severity) {
+    state.tab = tab;
+    state.severity = severity || "all";
+    renderTabs(); renderPanel();
+  }
+  // The same from the summary bar or the details panel, scrolling down to the tab.
+  function goTo(tab, severity) {
+    showTab(tab, severity);
+    $("tabs").scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  function renderSummary() {
+    var p = profile(), count = warnings(p), info = p.checks.length - count, onChecks = state.tab === "checks";
+    var states = Object.keys(p.states).map(function (k) { return p.states[k]; });
+    var disabled = states.filter(function (s) { return s.enabled !== "yes"; }).length;
+    function tab(name, value, label, tone) {
+      return { value: value, label: label, tone: tone, on: state.tab === name, onclick: function () { goTo(name); } };
+    }
+    UI.summary($("summary"), [
+      { value: count, label: count === 1 ? "warning" : "warnings", tone: count ? "warn" : "ok",
+        on: onChecks && state.severity === "Warning", onclick: function () { goTo("checks", "Warning"); },
+        title: count ? "Show the warnings" : "Nothing probably wrong" },
+      { value: info, label: "information", tone: info ? "info" : "", on: onChecks && state.severity === "Info",
+        onclick: function () { goTo("checks", "Info"); }, title: "Show the information" },
+      tab("states", states.length, states.length === 1 ? "lifecycle state" : "lifecycle states"),
+      disabled ? { value: disabled, label: "disabled", tone: "off", onclick: function () { goTo("states"); } } : null,
+      tab("transitions", p.transitions.length, p.transitions.length === 1 ? "transition" : "transitions"),
+      tab("roles", p.roles.length, p.roles.length === 1 ? "role on the states" : "roles on the states"),
+      tab("usages", p.usages.length, "uses elsewhere"),
+      p.identities != null ? { value: Number(p.identities), label: "identities" } : null]);
+  }
+
   // -- tables -----------------------------------------------------------------------------------------------
 
-  function table(headers, rows) {
-    var head = el("tr");
-    headers.forEach(function (h) { head.append(el("th", { text: h })); });
-    var body = el("tbody");
-    rows.forEach(function (row) { body.append(row); });
-    return el("table", {}, el("thead", {}, head), body);
-  }
   function chip(style, text) { return el("span", { class: "chip c-" + style, text: text }); }
   function driven(text) { return text === "Time" ? "time" : text === "Data" ? "data" : "both"; }
+  function code(text, extra) { return el("span", { class: "code" + (extra ? " " + extra : ""), text: text }); }
+  function stateOf(where) {
+    var match = /^state (.+)$/.exec(where || "");
+    return match && profile().states[match[1]] ? match[1] : null;
+  }
 
   function renderTabs() {
-    var tabs = $("tabs");
+    var tabs = $("tabs"), p = profile();
     tabs.replaceChildren();
     TABS.forEach(function (tab) {
-      var p = profile();
       var count = tab[0] === "transitions" ? p.transitions.length : tab[0] === "checks" ? p.checks.length :
-        tab[0] === "usages" ? p.usages.length : null;
-      tabs.append(el("button", { class: state.tab === tab[0] ? "on" : "", onclick: function () { state.tab = tab[0]; renderTabs(); renderPanel(); } },
-                     tab[1] + (count != null ? " (" + count + ")" : "")));
+        tab[0] === "usages" ? p.usages.length : tab[0] === "states" ? Object.keys(p.states).length :
+        tab[0] === "roles" ? p.roles.length : null;
+      var button = el("button", { type: "button", class: state.tab === tab[0] ? "on" : "",
+                                  onclick: function () { if (state.tab !== tab[0]) showTab(tab[0]); } });
+      button.append(UI.tabLabel(tab[1], count, tab[0] === "checks" ? warnings(p) : 0));
+      tabs.append(button);
     });
+    renderSummary();
   }
 
   function renderPanel() {
-    var p = profile(), panel = $("panel"), rows;
+    var p = profile(), panel = $("panel"), selected = state.selected;
     panel.replaceChildren();
     if (state.tab === "rules") {
-      if (!p.rules.length) { panel.append(el("p", { class: "empty", text: "The profile does not compute the lifecycle state." })); return; }
-      rows = p.rules.map(function (rule) {
-        var never = rule.applies !== "yes";
-        return el("tr", { class: never ? "never" : "" }, el("td", { class: "num", text: rule.n }), el("td", { text: rule.when }),
-          el("td", {}, rule.isState === "yes" ? document.createTextNode(rule.label) : el("span", { class: "c-ghost", text: rule.label })),
-          el("td", { text: never ? rule.applies : rule.note }));
-      });
-      panel.append(table(["#", "When", "Lifecycle state", "Note"], rows));
+      panel.append(UI.table(p.rules.map(function (rule) {
+        return { "#": rule.n, "When": rule.when, "Lifecycle state": rule.label,
+                 "Note": rule.applies !== "yes" ? rule.applies : rule.note, rule: rule };
+      }), { columns: ["#", "When", "Lifecycle state", "Note"], empty: "The profile does not compute the lifecycle state.",
+            rowClass: function (row) { return row.rule.applies !== "yes" ? "never" : ""; },
+            cell: function (column, value, row) {
+              if (column === "Lifecycle state") return code(value, row.rule.isState === "yes" ? "" : "c-ghost");
+              return undefined;
+            } }));
     } else if (state.tab === "transitions") {
-      if (!p.transitions.length) { panel.append(el("p", { class: "empty", text: "No transition." })); return; }
-      rows = p.transitions.map(function (t) {
-        var on = state.selected && state.selected.kind === "edge" && state.selected.id === t.n;
-        return el("tr", { class: "pick" + (on ? " on" : ""), onclick: function () { select("edge", t.n); } },
-          el("td", { class: "num", text: t.n }), el("td", { text: t.fromLabel }), el("td", { text: t.toLabel }),
-          el("td", {}, chip(driven(t.driven), t.driven)), el("td", { text: t.when }), el("td", { text: t.workflows.join("\n") }));
-      });
-      panel.append(table(["#", "From", "To", "Driven by", "When", "Workflows run"], rows));
+      panel.append(UI.table(p.transitions.map(function (t) {
+        return { "#": t.n, "From": t.fromLabel, "To": t.toLabel, "Driven by": t.driven, "When": t.when,
+                 "Workflows run": t.workflows.join("\n"), n: t.n };
+      }), { columns: ["#", "From", "To", "Driven by", "When", "Workflows run"], empty: "No transition.",
+            onRow: function (row) { select("edge", row.n); },
+            rowClass: function (row) { return selected && selected.kind === "edge" && selected.id === row.n ? "on" : ""; },
+            cell: function (column, value) { return column === "Driven by" ? chip(driven(value), value) : undefined; } }));
     } else if (state.tab === "states") {
-      rows = Object.keys(p.states).map(function (key) {
+      panel.append(UI.table(Object.keys(p.states).map(function (key) {
         var s = p.states[key];
-        return el("tr", { class: "pick", onclick: function () { select("state", key); } },
-          el("td", { text: s.name + "\n" + s.technical }), el("td", { text: s.enabled === "yes" ? s.identityState : "Disabled" }),
-          el("td", { text: s.identities != null ? Number(s.identities).toLocaleString() : "" }),
-          el("td", { text: s.accounts || "—" }), el("td", { text: s.access || "—" }), el("td", { text: s.removeAll }),
-          el("td", { text: s.notified }));
-      });
-      panel.append(table(["Lifecycle state", "Identity state", "Identities", "Accounts", "Access profiles granted",
-                          "Remove all access", "Notified"], rows));
+        return { "Lifecycle state": s.name, "Identity state": s.enabled === "yes" ? s.identityState : "Disabled",
+                 "Identities": s.identities != null ? Number(s.identities) : "", "Accounts": s.accounts || "—",
+                 "Access profiles granted": s.access || "—", "Remove all access": s.removeAll, "Notified": s.notified,
+                 key: key };
+      }), { columns: ["Lifecycle state", "Identity state", "Identities", "Accounts", "Access profiles granted",
+                      "Remove all access", "Notified"],
+            onRow: function (row) { select("state", row.key); },
+            rowClass: function (row) { return selected && selected.kind === "state" && selected.id === row.key ? "on" : ""; },
+            cell: function (column, value, row) {
+              if (column === "Lifecycle state") return el("div", {}, el("div", { text: value }), code(row.key, "k"));
+              if (column === "Identity state" && value === "Disabled") return UI.pill("disabled", "off");
+              return undefined;
+            } }));
+    } else if (state.tab === "roles") {
+      panel.append(el("p", { class: "hint", text: "Every state in which the members of each role get it: always, or " +
+        "only when they also meet its other conditions. Criteria such as 'lifecycle state is not terminated' select " +
+        "every other state." }));
+      panel.append(UI.table(p.roles.map(function (r) {
+        return { "Role": r.role, "Enabled": r.enabled, "Gets it in": r.always, "With its other conditions in": r.withOthers,
+                 "Left out": r.leftOut, "Criteria": r.criteria, role: r };
+      }), { columns: ROLE_COLUMNS, empty: "No role reads the lifecycle state of this profile.",
+            cell: function (column, value, row) {
+              if (column === "Role" && row.role.type !== "Role") return el("span", {}, value + " ", UI.pill("dimension"));
+              return undefined;
+            } }));
     } else if (state.tab === "usages") {
-      if (!p.usages.length) { panel.append(el("p", { class: "empty", text: "Nothing else names the lifecycle states of this profile." })); return; }
-      rows = p.usages.map(function (u) {
-        return el("tr", { class: nodeOf(u.state) ? "pick" : "", onclick: function () { if (nodeOf(u.state)) select("state", u.state); } },
-          el("td", { text: u.state }), el("td", { text: u.type }), el("td", { text: u.object + (u.enabled === "no" ? " (disabled)" : "") }),
-          el("td", { text: u.how }), el("td", { text: u.where }));
-      });
-      panel.append(table(["Lifecycle state", "Type", "Object", "How", "Where"], rows));
+      panel.append(UI.table(p.usages.map(function (u) {
+        return { "Lifecycle state": u.state, "Type": u.type, "Object": u.object, "How": u.how, "Where": u.where, usage: u };
+      }), { columns: ["Lifecycle state", "Type", "Object", "How", "Where"],
+            empty: "Nothing else names the lifecycle states of this profile.",
+            onRow: function (row) { select("state", row.usage.state); },
+            canPick: function (row) { return !!nodeOf(row.usage.state); },
+            cell: function (column, value, row) {
+              if (column === "Lifecycle state") return code(value);
+              if (column === "Object" && row.usage.enabled === "no") {
+                return el("span", {}, value + " ", UI.pill("disabled", "off"));
+              }
+              return undefined;
+            } }));
     } else {
-      if (!p.checks.length) { panel.append(el("p", { class: "empty", text: "Nothing to check." })); return; }
-      rows = p.checks.map(function (c) {
-        return el("tr", {}, el("td", { class: "sev-" + c.severity, text: c.severity }), el("td", { text: c.where }),
-          el("td", { text: c.check }), el("td", { text: c.details }));
+      var rows = p.checks.map(function (c) {
+        return { "Severity": c.severity, "Where": c.where, "Check": c.check, "Details": c.details };
       });
-      panel.append(table(["Severity", "Where", "Check", "Details"], rows));
+      var filter = UI.severityFilter(rows, state.severity, function (severity) {
+        state.severity = severity;
+        renderSummary(); renderPanel();
+      });
+      if (rows.length) panel.append(filter.bar);
+      panel.append(UI.table(filter.rows, {
+        empty: state.severity === "all" ? "Nothing to check." : "None.",
+        onRow: function (row) { select("state", stateOf(row.Where)); },
+        canPick: function (row) { return !!stateOf(row.Where); } }));
     }
+    UI.cap(panel);
   }
 
   // -- details ----------------------------------------------------------------------------------------------
 
-  function field(box, title, value) {
-    if (value == null || value === "" || (Array.isArray(value) && !value.length)) return;
-    var dd = el("dd");
-    if (Array.isArray(value)) {
-      var list = el("ul");
-      value.forEach(function (item) { list.append(el("li", {}, item instanceof Node ? item : document.createTextNode(item))); });
-      dd.append(list);
-    } else if (value instanceof Node) dd.append(value);
-    else dd.textContent = value;
-    box.append(el("dl", { class: "field" }, el("dt", { text: title }), dd));
-  }
   function link(text, action) {
     return el("span", { class: "links" }, el("a", { tabindex: "0", text: text, onclick: action,
                                                     onkeydown: function (event) { if (event.key === "Enter") action(); } }));
   }
+  function byWarnings(checks) {
+    return checks.filter(function (c) { return c.severity === "Warning"; })
+      .concat(checks.filter(function (c) { return c.severity !== "Warning"; }));
+  }
 
   function renderDetails() {
-    var box = $("details"), p = profile(), selected = state.selected;
+    var box = $("details"), p = profile(), selected = state.selected, part;
     box.replaceChildren();
     if (selected && selected.kind === "state" && p.states[selected.id]) {
       var s = p.states[selected.id];
-      box.append(el("h2", { text: s.name }), el("p", { class: "tech", text: s.technical + " · " +
-        (s.enabled === "yes" ? s.identityState : "disabled") + (s.identities != null ? " · " + Number(s.identities).toLocaleString() + " identities" : "") }));
-      field(box, "Description", s.description);
-      field(box, "Given by the mapping when", s.given);
-      field(box, "Comes from", p.transitions.filter(function (t) { return t.to === selected.id; }).map(function (t) {
+      var mine = p.checks.filter(function (c) { return c.where === "state " + selected.id; });
+      var count = mine.filter(function (c) { return c.severity === "Warning"; }).length;
+      UI.head(box, s.name, s.technical, [
+        s.enabled === "yes" ? UI.pill(s.identityState) : UI.pill("disabled", "off"),
+        s.identities != null ? UI.pill(Number(s.identities).toLocaleString() + " identities") : null,
+        count ? UI.pill(count + " warning(s)", "warn") : null]);
+      var tech = box.querySelector(".tech");
+      if (tech) tech.classList.add("code");
+      part = UI.section(box, "Overview");
+      UI.field(part, "Description", s.description);
+      part = UI.section(box, "How it is reached");
+      UI.field(part, "Given by the mapping when", s.given);
+      UI.field(part, "Comes from", p.transitions.filter(function (t) { return t.to === selected.id; }).map(function (t) {
         return link("#" + t.n + " " + t.fromLabel + ": " + t.when, function () { select("edge", t.n); });
       }));
-      field(box, "Leads to", p.transitions.filter(function (t) { return t.from === selected.id; }).map(function (t) {
+      UI.field(part, "Leads to", p.transitions.filter(function (t) { return t.from === selected.id; }).map(function (t) {
         return link("#" + t.n + " " + t.toLabel + ": " + t.when, function () { select("edge", t.n); });
       }));
-      field(box, "Accounts when an identity enters it", s.accounts || "No account action.");
-      field(box, "Source by source", s.bySource);
-      field(box, "Access profiles granted", s.access);
-      field(box, "Removes all access", s.removeAll);
-      field(box, "Notified", s.notified);
-      field(box, "Used by", p.usages.filter(function (u) { return u.state === selected.id; }).map(function (u) {
-        return u.type + " " + u.object + ": " + u.how;
-      }));
-      field(box, "Points to check", p.checks.filter(function (c) { return c.where === "state " + selected.id; }).map(function (c) {
-        return el("span", { class: "sev-" + c.severity, text: c.check + ": " + c.details });
-      }));
+      part = UI.section(box, "What it does");
+      UI.field(part, "Accounts when an identity enters it", s.accounts || "No account action.");
+      UI.field(part, "Source by source", s.bySource);
+      UI.field(part, "Access profiles granted", s.access);
+      UI.field(part, "Removes all access", s.removeAll);
+      UI.field(part, "Notified", s.notified);
+      part = UI.section(box, "Used by");
+      UI.field(part, "Roles its identities get", s.roles);
+      UI.field(part, "Other objects that use it", p.usages.filter(function (u) {
+        return u.state === selected.id && u.type !== "Role" && u.type !== "Dimension";
+      }).map(function (u) { return u.type + " " + u.object + ": " + u.how; }));
+      if (mine.length) {
+        part = UI.section(box, "Points to check");
+        part.append(UI.checklist(byWarnings(mine)));
+      }
+      UI.tidy(box);
       return;
     }
     if (selected && selected.kind === "edge") {
       var t = p.transitions.filter(function (x) { return x.n === selected.id; })[0];
       if (t) {
-        box.append(el("h2", { text: "#" + t.n + "  " + t.fromLabel + " → " + t.toLabel }),
-                   el("p", { class: "tech" }, chip(driven(t.driven), t.driven)));
-        field(box, "When", t.when);
-        field(box, "Workflows run", t.workflows);
+        UI.head(box, "#" + t.n + "  " + t.fromLabel + " → " + t.toLabel, null, [chip(driven(t.driven), t.driven)]);
+        part = UI.section(box, "Condition");
+        UI.field(part, "When", t.when);
         var target = p.states[t.to];
-        if (target) field(box, "The mapping gives " + target.name + " when", target.given);
-        var buttons = el("div");
-        if (p.states[t.from]) buttons.append(el("button", { text: "From: " + t.fromLabel, onclick: function () { select("state", t.from); } }));
-        if (target) buttons.append(el("button", { text: "To: " + t.toLabel, onclick: function () { select("state", t.to); } }));
-        box.append(buttons);
+        if (target) UI.field(part, "The mapping gives " + target.name + " when", target.given);
+        part = UI.section(box, "Workflows");
+        UI.field(part, "Run on this transition", t.workflows.length ? t.workflows : "None.");
+        var buttons = el("div", { class: "actions" });
+        if (p.states[t.from]) buttons.append(el("button", { type: "button", text: "From: " + t.fromLabel, onclick: function () { select("state", t.from); } }));
+        if (target) buttons.append(el("button", { type: "button", text: "To: " + t.toLabel, onclick: function () { select("state", t.to); } }));
+        if (buttons.children.length) box.append(buttons);
         return;
       }
     }
-    box.append(el("h2", { text: p.name }), el("p", { class: "tech", text: (p.source ? "Authoritative source " + p.source : "") +
-      (p.identities != null ? " · " + Number(p.identities).toLocaleString() + " identities" : "") }));
-    field(box, "How the lifecycle state is given", p.mapping.explanation);
-    if (p.mapping.refresh === false && p.mapping.definition) field(box, "Periodic refresh", "Not set (requiresPeriodicRefresh).");
-    field(box, "Transforms used", p.mapping.transforms);
-    field(box, "Note", p.mapping.note);
-    var count = warnings(p);
-    field(box, "Points to check", count ? count + " warning(s), " + (p.checks.length - count) + " information" :
-          p.checks.length ? p.checks.length + " information" : "None.");
-    if (p.mapping.tree) field(box, "Transform tree", el("pre", { text: p.mapping.tree }));
-    if (p.mapping.definition) field(box, "Definition", el("pre", { text: p.mapping.definition }));
+    var total = warnings(p);
+    UI.head(box, p.name, [p.source ? "Authoritative source " + p.source : "",
+                          p.identities != null ? Number(p.identities).toLocaleString() + " identities" : ""]
+      .filter(Boolean).join(" · "), [total ? UI.pill(total + " warning(s)", "warn") : UI.pill("no warning", "ok"),
+                                     p.checks.length > total ? UI.pill(p.checks.length - total + " information", "info") : null]);
+    part = UI.section(box, "How the state is given");
+    UI.field(part, "In plain words", p.mapping.explanation);
+    if (p.mapping.refresh === false && p.mapping.definition) UI.field(part, "Periodic refresh", "Not set (requiresPeriodicRefresh).");
+    UI.field(part, "Transforms used", p.mapping.transforms);
+    UI.field(part, "Note", p.mapping.note);
+    var shown = byWarnings(p.checks).slice(0, 6);
+    if (shown.length) {
+      part = UI.section(box, "Points to check");
+      part.append(UI.checklist(shown, function (c) {
+        if (stateOf(c.where)) select("state", stateOf(c.where)); else goTo("checks");
+      }));
+      if (p.checks.length > shown.length) part.append(link("All " + p.checks.length + " points to check", function () { goTo("checks"); }));
+    }
+    if (p.mapping.tree || p.mapping.definition) {
+      part = UI.section(box, "Definition");
+      if (p.mapping.tree) part.append(UI.codeBlock("Transform tree", p.mapping.tree));
+      if (p.mapping.definition) part.append(UI.codeBlock("JSON definition", p.mapping.definition));
+    }
+    UI.tidy(box);
   }
 
   // -- actions ----------------------------------------------------------------------------------------------
@@ -519,6 +616,7 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
   function openProfile(index) {
     state.profile = index;
     state.selected = null;
+    state.severity = "all";
     try { history.replaceState(null, "", "#p=" + index); } catch (e) { /* file:// */ }
     updateCrumb();
     renderList(); renderMap(); renderTabs(); renderPanel(); renderDetails();
@@ -533,7 +631,10 @@ pre { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; 
 
   function setFilter(filter) {
     state.filter = filter;
-    ["all", "time", "data"].forEach(function (id) { $("show-" + id).classList.toggle("on", id === filter); });
+    ["all", "time", "data"].forEach(function (id) {
+      $("show-" + id).classList.toggle("on", id === filter);
+      $("show-" + id).setAttribute("aria-pressed", String(id === filter));
+    });
     renderMap();
   }
 

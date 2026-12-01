@@ -104,6 +104,7 @@ tr.pick:hover td { background: var(--hover); }
   .side, .tools, .tabs, .hint { display: none; }
   .layout { display: block; }
 }
+/*__REPORT_CSS__*/
 </style>
 </head>
 <body>
@@ -123,11 +124,16 @@ tr.pick:hover td { background: var(--hover); }
     <div class="toolbar">
       <div class="crumb" id="crumb"></div>
       <div class="tools">
-        <button id="to-landscape" title="Back to the map of all the sources">Source landscape</button>
-        <button id="download" title="Save this map as an SVG image">Download SVG</button>
-        <button id="print" title="Print">Print</button>
+        <div class="tool-group" id="nav-tools" role="group" aria-label="View">
+          <button id="to-landscape" title="Back to the map of all the sources">&larr; Source landscape</button>
+        </div>
+        <div class="tool-group" role="group" aria-label="Export">
+          <button id="download" title="Save this map as an SVG image">Download SVG</button>
+          <button id="print" title="Print">Print</button>
+        </div>
       </div>
     </div>
+    <div class="summary" id="summary" aria-label="Summary"></div>
     <div class="canvas">
       <svg id="map" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Map">
         <style>
@@ -155,12 +161,23 @@ tr.pick:hover td { background: var(--hover); }
 </div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
+/*__REPORT_JS__*/
 (function () {
   "use strict";
   var DATA = JSON.parse(document.getElementById("data").textContent);
   var NS = "http://www.w3.org/2000/svg";
   var LANDSCAPE_TABS = [["flows", "Flows"], ["summary", "Sources"], ["checks", "Checks"]];
-  var state = { source: null, tab: "flows", query: "", focus: null };
+  var CODE = ["Account attribute", "Account attributes", "Identity attribute", "Identity attributes", "Entitlements"];
+  // The identity card of a source, in groups; the rest is its overview.
+  var CARD_GROUPS = [
+    ["Connection", ["Connector", "Connection", "Virtual appliance cluster", "Features", "Health"]],
+    ["Provisioning", ["How ISC changes its accounts", "Provisioning policies", "Before provisioning rule",
+                      "Delete threshold", "Attribute synchronization"]],
+    ["Accounts", ["Account id attribute", "Account name attribute", "Entitlement types", "Account correlation",
+                  "Manager correlation", "Accounts", "Uncorrelated accounts", "Aggregation schedule",
+                  "Last aggregation"]]];
+  var CARD_CODE = ["Account id attribute", "Account name attribute", "Id"];
+  var state = { source: null, tab: "flows", query: "", focus: null, severity: "all" };
   var byId = {};
   DATA.sources.forEach(function (s) { byId[s.id] = s; });
 
@@ -227,8 +244,8 @@ tr.pick:hover td { background: var(--hover); }
       shown.forEach(function (s) {
         list.append(el("button", { class: "item" + (state.source === s.id ? " on" : ""), onclick: function () { open(s.id); } },
           el("span", { class: "name" }, el("span", { class: "dot", style: "background:#" + s.colour }), s.name),
-          el("span", { class: "badge" + (s.warnings ? " warn" : ""), text: s.warnings ? s.warnings + " warning(s)" :
-            s.tables.used_by.length + (s.tables.used_by.length === 1 ? " use" : " uses") })));
+          s.warnings ? UI.warnings(s.warnings) :
+            el("span", { class: "badge", text: s.tables.used_by.length + (s.tables.used_by.length === 1 ? " use" : " uses") })));
       });
     });
   }
@@ -311,21 +328,67 @@ tr.pick:hover td { background: var(--hover); }
     });
   }
 
+  // -- the summary bar --------------------------------------------------------------------------------------
+
+  function warningsOf(checks) { return checks.filter(function (c) { return c.Severity === "Warning"; }).length; }
+  function card(source, label) {
+    var pair = source.card.filter(function (p) { return p[0] === label; })[0];
+    return pair ? pair[1] : "";
+  }
+  function sourceNamed(name) { return DATA.sources.filter(function (s) { return s.name === name; })[0]; }
+  function distinct(rows, column) {
+    var seen = {};
+    rows.forEach(function (row) { seen[row[column]] = true; });
+    return Object.keys(seen).length;
+  }
+
+  // Opens a tab, with the checks of *severity* when it is the Checks tab.
+  function showTab(tab, severity) {
+    state.tab = tab;
+    state.severity = severity || "all";
+    renderSummary(); renderTabs(); renderPanel();
+  }
+  // The same from the summary bar or the details panel, scrolling down to the tab.
+  function goTo(tab, severity) {
+    showTab(tab, severity);
+    $("tabs").scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+
+  function renderSummary() {
+    var source = current(), checks = source ? source.tables.checks : DATA.checks, warnings = warningsOf(checks);
+    var info = checks.length - warnings, onChecks = state.tab === "checks";
+    function tab(name, value, label) {
+      return { value: value, label: label, on: state.tab === name, onclick: function () { goTo(name); } };
+    }
+    var items = [
+      { value: warnings, label: warnings === 1 ? "warning" : "warnings", tone: warnings ? "warn" : "ok",
+        on: onChecks && state.severity === "Warning", onclick: function () { goTo("checks", "Warning"); },
+        title: warnings ? "Show the warnings" : "Nothing probably wrong" },
+      { value: info, label: "information", tone: info ? "info" : "", on: onChecks && state.severity === "Info",
+        onclick: function () { goTo("checks", "Info"); }, title: "Show the information" }];
+    if (source) {
+      items.push(tab("inbound", source.tables.inbound.length, "identity attributes fed"),
+                 tab("outbound", distinct(source.tables.outbound, "Account attribute"), "account attributes written"),
+                 tab("access", source.tables.access.length, "access profiles"),
+                 tab("used_by", source.tables.used_by.length, "objects depend on it"),
+                 { value: card(source, "Accounts"), label: "accounts" });
+    } else {
+      var roles = {};
+      DATA.sources.forEach(function (s) { roles[s.role] = (roles[s.role] || 0) + 1; });
+      items.push(tab("summary", DATA.sources.length, DATA.sources.length === 1 ? "source" : "sources"),
+                 { value: roles.authoritative || 0, label: "authoritative" },
+                 { value: (roles.provisioned || 0) + (roles.tickets || 0), label: "provisioned by ISC" },
+                 tab("flows", DATA.flows.length, "flows"));
+    }
+    UI.summary($("summary"), items);
+  }
+
   // -- tables -----------------------------------------------------------------------------------------------
 
-  function table(rows, onRow) {
-    if (!rows || !rows.length) return el("p", { class: "empty", text: "None." });
-    var columns = Object.keys(rows[0]), head = el("tr"), body = el("tbody");
-    columns.forEach(function (c) { head.append(el("th", { text: c })); });
-    rows.forEach(function (row) {
-      var tr = el("tr", { class: onRow ? "pick" : "", onclick: onRow ? function () { onRow(row); } : null });
-      columns.forEach(function (c) {
-        var value = row[c] == null ? "" : String(row[c]);
-        tr.append(el("td", { class: c === "Severity" ? "sev-" + value : "", text: value }));
-      });
-      body.append(tr);
-    });
-    return el("table", {}, el("thead", {}, head), body);
+  function rowsOf(tab) {
+    var source = current();
+    if (source) return source.tables[tab] || [];
+    return tab === "flows" ? DATA.flows : tab === "summary" ? DATA.summary : DATA.checks;
   }
 
   function renderTabs() {
@@ -334,69 +397,113 @@ tr.pick:hover td { background: var(--hover); }
     var list = source ? DATA.tabs : LANDSCAPE_TABS;
     if (!list.some(function (t) { return t[0] === state.tab; })) state.tab = list[0][0];
     list.forEach(function (tab) {
-      var rows = source ? source.tables[tab[0]] : tab[0] === "flows" ? DATA.flows : tab[0] === "summary" ? DATA.summary : DATA.checks;
+      var rows = rowsOf(tab[0]);
       if (source && tab[0] === "sync" && !rows.length) return;
-      tabs.append(el("button", { class: state.tab === tab[0] ? "on" : "", onclick: function () { state.tab = tab[0]; renderTabs(); renderPanel(); } },
-                     tab[1] + " (" + rows.length + ")"));
+      var button = el("button", { type: "button", class: state.tab === tab[0] ? "on" : "",
+                                  onclick: function () { if (state.tab !== tab[0]) showTab(tab[0]); } });
+      button.append(UI.tabLabel(tab[1], rows.length, tab[0] === "checks" ? warningsOf(rows) : 0));
+      tabs.append(button);
     });
   }
 
   function renderPanel() {
-    var panel = $("panel"), source = current();
+    var panel = $("panel"), source = current(), rows = rowsOf(state.tab);
+    var options = { code: CODE };
     panel.replaceChildren();
-    if (source) {
-      panel.append(table(source.tables[state.tab]));
-      return;
+    if (state.tab === "checks") {
+      var filter = UI.severityFilter(rows, state.severity, function (severity) {
+        state.severity = severity;
+        renderSummary(); renderPanel();
+      });
+      if (rows.length) panel.append(filter.bar);
+      rows = filter.rows;
+      options.empty = state.severity === "all" ? "Nothing to check." : "None.";
     }
-    if (state.tab === "summary") {
-      panel.append(table(DATA.summary, function (row) {
-        var match = DATA.sources.filter(function (s) { return s.name === row.Source; })[0];
-        if (match) open(match.id);
-      }));
-    } else {
-      panel.append(table(state.tab === "flows" ? DATA.flows : DATA.checks));
+    if (!source && (state.tab === "summary" || state.tab === "checks")) {
+      options.onRow = function (row) { open(sourceNamed(row.Source).id); };
+      options.canPick = function (row) { return !!sourceNamed(row.Source); };
     }
+    panel.append(UI.table(rows, options));
+    UI.cap(panel);
   }
 
   // -- details ----------------------------------------------------------------------------------------------
 
-  function field(box, title, value) {
-    if (value == null || value === "") return;
-    box.append(el("dl", { class: "field" }, el("dt", { text: title }), el("dd", {}, value instanceof Node ? value : String(value))));
+  function jump(text, action) {
+    return el("span", { class: "links" }, el("a", { tabindex: "0", text: text, onclick: action,
+                                                    onkeydown: function (event) { if (event.key === "Enter") action(); } }));
+  }
+  function healthPill(source) {
+    var health = card(source, "Health").split(":")[0];
+    return health ? UI.pill(health, health === "Healthy" ? "ok" : health === "Error" ? "warn" : "off",
+                            "Health: " + card(source, "Health")) : null;
+  }
+  function byWarnings(checks) {
+    return checks.filter(function (c) { return c.Severity === "Warning"; })
+      .concat(checks.filter(function (c) { return c.Severity !== "Warning"; }));
   }
 
   function renderDetails() {
-    var box = $("details"), source = current(), map = source ? source.map : DATA.landscape;
+    var box = $("details"), source = current(), map = source ? source.map : DATA.landscape, part;
     box.replaceChildren();
     if (state.focus) {
       var node = map.nodes.filter(function (n) { return n.id === state.focus; })[0];
       if (node) {
-        box.append(el("h2", { text: node.label }), el("p", { class: "tech", text: node.lines.join(" · ") }));
-        var flows = map.edges.filter(function (e) { return e.from === node.id || e.to === node.id; });
+        UI.head(box, node.label, node.lines.join(" · "));
         var label = {};
         map.nodes.forEach(function (n) { label[n.id] = n.label; });
-        field(box, "Flows", flows.map(function (e) {
+        var described = function (e) {
           return (e.n ? "#" + e.n + " " : "") + label[e.from] + " → " + label[e.to] + (e.when ? ": " + e.when : "");
-        }).join("\n") || "None.");
+        };
+        part = UI.section(box, "Flows");
+        UI.field(part, "Coming in", map.edges.filter(function (e) { return e.to === node.id; }).map(described));
+        UI.field(part, "Going out", map.edges.filter(function (e) { return e.from === node.id; }).map(described));
+        if (part.children.length < 2) part.append(el("p", { class: "empty", text: "No flow." }));
         var target = sourceOf(node);
         if (target && target !== state.source) {
-          box.append(el("p", { class: "links" }, el("a", { tabindex: "0", text: "Open the documentation of " + node.label,
-                                                           onclick: function () { open(target); } })));
+          box.append(el("div", { class: "actions" }, el("button", { type: "button", text: "Open the documentation of " +
+            node.label, onclick: function () { open(target); } })));
         }
         return;
       }
     }
     if (source) {
-      box.append(el("h2", { text: source.name }), el("p", { class: "tech", text: source.roleLabel }));
-      source.card.slice(1).forEach(function (pair) { field(box, pair[0], pair[1]); });
+      UI.head(box, source.name, null, [UI.pill(source.roleLabel), healthPill(source),
+                                       source.warnings ? UI.pill(source.warnings + " warning(s)", "warn") : null]);
+      var overview = UI.section(box, "Overview");
+      var groups = CARD_GROUPS.map(function (group) { return { names: group[1], box: UI.section(box, group[0]) }; });
+      source.card.forEach(function (pair) {
+        if (pair[0] === "Role") return;
+        var group = groups.filter(function (g) { return g.names.indexOf(pair[0]) >= 0; })[0];
+        UI.field(group ? group.box : overview, pair[0], pair[1], CARD_CODE.indexOf(pair[0]) >= 0);
+      });
+      part = UI.section(box, "Relationships");
+      [["inbound", "Identity attributes it feeds", source.tables.inbound.length],
+       ["outbound", "Account attributes ISC writes to it", distinct(source.tables.outbound, "Account attribute")],
+       ["used_by", "Objects that depend on it", source.tables.used_by.length]].forEach(function (item) {
+        UI.field(part, item[1], item[2] ? jump(item[2] + ": show them", function () { goTo(item[0]); }) : "None.");
+      });
+      if (source.tables.checks.length) {
+        part = UI.section(box, "Points to check");
+        part.append(UI.checklist(byWarnings(source.tables.checks), function () { goTo("checks"); }));
+      }
+      UI.tidy(box);
       return;
     }
-    box.append(el("h2", { text: "Source landscape" }),
-               el("p", { text: "On the left, the sources that create identities or feed their attributes; in the " +
-                 "middle, the identity profiles; on the right, the sources ISC writes to. Click a source to open " +
-                 "its documentation, a profile to light up its flows." }));
-    var warnings = DATA.checks.filter(function (c) { return c.Severity === "Warning"; }).length;
-    field(box, "Points to check", warnings + " warning(s), " + (DATA.checks.length - warnings) + " information");
+    var warnings = DATA.checks.filter(function (c) { return c.Severity === "Warning"; });
+    UI.head(box, "Source landscape", DATA.sources.length + " source(s) · " + DATA.flows.length + " flow(s)");
+    part = UI.section(box, "How to read it");
+    part.append(el("p", { text: "On the left, the sources that create identities or feed their attributes; in the " +
+      "middle, the identity profiles; on the right, the sources ISC writes to. Click a source to open its " +
+      "documentation, a profile to light up its flows." }));
+    part = UI.section(box, "Points to check");
+    part.append(el("div", { class: "pills" }, UI.pill(warnings.length + " warning(s)", warnings.length ? "warn" : "ok"),
+                   UI.pill(DATA.checks.length - warnings.length + " information", "info")));
+    part.append(UI.checklist(warnings.slice(0, 8).map(function (c) {
+      return { Severity: c.Severity, Check: c.Check, Details: c.Details, Where: [c.Source, c.Where].filter(Boolean).join(" · "),
+               Source: c.Source };
+    }), function (c) { if (sourceNamed(c.Source)) open(sourceNamed(c.Source).id); else goTo("checks", "Warning"); }));
+    if (warnings.length > 8) part.append(jump("All " + warnings.length + " warnings", function () { goTo("checks", "Warning"); }));
   }
 
   // -- actions ----------------------------------------------------------------------------------------------
@@ -405,16 +512,17 @@ tr.pick:hover td { background: var(--hover); }
     state.source = id;
     state.focus = null;
     state.tab = "flows";
+    state.severity = "all";
     try { history.replaceState(null, "", id ? "#" + encodeURIComponent(id) : location.pathname); } catch (e) { /* file:// */ }
     var source = current();
     $("crumb").replaceChildren(document.createTextNode(source ? source.name : "Source landscape"),
       el("small", { text: source ? "data flow · " + source.roleLabel : DATA.sources.length + " source(s)" }));
-    $("to-landscape").hidden = !source;
+    $("nav-tools").hidden = !source;
     $("hint").textContent = source ?
       "Left: the identity attributes ISC writes to the source and where they come from. Right: the identity " +
       "attributes it feeds and where they go. Click a box to light up its flows, a source to open it." :
       "Each numbered arrow is a flow, described in the Flows tab. Click a source to open its documentation.";
-    renderList(); renderMap(); renderTabs(); renderPanel(); renderDetails();
+    renderList(); renderMap(); renderSummary(); renderTabs(); renderPanel(); renderDetails();
   }
 
   function download() {

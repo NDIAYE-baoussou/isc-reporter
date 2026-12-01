@@ -407,8 +407,21 @@ def _pdf_widths(columns: list[str], rows: list[dict], usable: float, wide_column
         widths = [w * scale if w is not None else None for w in widths]
         free = 60 * len(wide)
     elif not wide:
-        return [w * usable / fixed for w in widths]
-    return [w if w is not None else free / len(wide) for w in widths]
+        return _at_least([w * usable / fixed for w in widths], padding + 12)
+    return _at_least([w if w is not None else free / len(wide) for w in widths], padding + 12)
+
+
+def _at_least(widths: list[float], floor: float) -> list[float]:
+    """Each column at least *floor* wide, the room taken from the wider ones: a very long word in one
+    column cannot leave another narrower than its padding."""
+    narrow = [i for i, w in enumerate(widths) if w < floor]
+    if not narrow:
+        return widths
+    needed = sum(floor - widths[i] for i in narrow)
+    room = sum(w - floor for w in widths if w > floor)
+    if room <= needed:                       # not even that: the same width for all
+        return [sum(widths) / len(widths)] * len(widths)
+    return [floor if w < floor else w - needed * (w - floor) / room for w in widths]
 
 
 def pdf_value(value, column: str, percent: set) -> str:

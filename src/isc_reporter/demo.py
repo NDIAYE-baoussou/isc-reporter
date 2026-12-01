@@ -348,9 +348,19 @@ def sample_lifecycle_report():
     rules = [*objects.rules, {"id": "ad-before-disable", "name": "AD Before Disable",
                               "type": "BeforeProvisioning",
                               "sourceCode": {"version": "1.0", "script": script}}]
-    roles = [*objects.roles, {"id": "alumni", "name": "Alumni portal", "enabled": True, "membership": {
-        "type": "STANDARD", "criteria": {"operation": "EQUALS", "stringValue": "terminated", "key": {
-            "type": "IDENTITY", "property": "attribute.cloudLifecycleState"}}}}]
+    def on_state(operation, value):
+        return {"operation": operation, "stringValue": value,
+                "key": {"type": "IDENTITY", "property": "attribute.cloudLifecycleState"}}
+
+    def by_state(ident, name, node):
+        return {"id": ident, "name": name, "enabled": True, "membership": {"type": "STANDARD",
+                                                                           "criteria": node}}
+
+    roles = [*objects.roles, by_state("alumni", "Alumni portal", on_state("EQUALS", "terminated")),
+             by_state("building", "Building access", {"operation": "OR", "children": [
+                 on_state("EQUALS", "active"), on_state("EQUALS", "gardenLeave")]}),
+             by_state("expenses", "Expense tool", {"operation": "AND", "children": [
+                 on_state("NOT_EQUALS", "inactive"), on_state("NOT_EQUALS", "terminated")]})]
     segments = [*objects.segments, {"id": "onboarding", "name": "Onboarding", "active": True,
                                     "visibilityCriteria": {"expression": {
                                         "operator": "EQUALS", "attribute": "cloudLifecycleState",
@@ -445,6 +455,153 @@ def sample_source_doc():
     return SourceDocData(sources, [s["id"] for s in sources], people.profiles, people.transforms,
                          people.states,
                          objects, status, origin="demo")
+
+
+def sample_workflow_doc():
+    """The workflows of the fictional tenant, with its workflow library, its runs and the objects they name.
+    A mover workflow branches on the department; a leaver workflow disables accounts and opens a ticket in
+    clear text (http://) with a token; a weekly report loops over identities and sends a key in its URL;
+    a workflow started from outside asks the manager in a form, with no default branch; another runs on
+    every change of every identity; a disabled one goes to a step that does not exist, has a step nothing
+    leads to and names a source that does not exist. The lifecycle demo's workflows complete them."""
+    from isc_reporter.workflow_doc import WorkflowDocData, catalogue
+
+    people = sample_lifecycle_report()
+    shared = sample_source_doc()
+    owner = {"type": "IDENTITY", "id": "alex-admin", "name": "Alex Admin"}
+
+    def workflow(ident, name, trigger, start, steps, runs=0, failures=0, enabled=True, **extra):
+        return {"id": ident, "name": name, "enabled": enabled, "owner": owner, "executionCount": runs,
+                "failureCount": failures, "created": "2026-03-02T09:30:00.000Z",
+                "modified": "2026-09-21T16:05:00.000Z", "modifiedBy": owner, "trigger": trigger,
+                "definition": {"start": start, "steps": steps}, **extra}
+
+    def changed(condition=None):
+        attributes = {"id": "idn:identity-attributes-changed"}
+        return {"type": "EVENT", "attributes": {**attributes,
+                                                "filter.$": condition} if condition else attributes}
+
+    def action(action_id, attributes, after):
+        return {"actionId": action_id, "type": "action", "attributes": attributes, "nextStep": after}
+
+    end = {"type": "success"}
+    workflows = [
+        workflow("mover", "Mover: department change", changed("$.changes[?(@.attribute == 'department')]"),
+                 "Get Identity", {
+                     "Get Identity": action("sp:get-identity", {"id.$": "$.trigger.identity.id"},
+                                            "Joins Finance?"),
+                     "Joins Finance?": {"type": "choice", "choiceList": [
+                         {"comparator": "StringEquals", "variableA.$": "$.getIdentity.attributes.department",
+                          "valueB": "Finance", "nextStep": "Request SAP access"}],
+                                        "defaultStep": "Notify the manager"},
+                     "Request SAP access": action("sp:access:manage", {
+                         "requestType": "GRANT_ACCESS", "accessProfileIds": ["sap-finance"],
+                         "requestedFor.$": "$.trigger.identity.id", "comment": "Moved to Finance"},
+                         "Notify the manager"),
+                     "Notify the manager": action("sp:send-email", {
+                         "recipientId.$": "$.getIdentity.managerRef.id",
+                         "subject": "Your team member changed department",
+                         "body": "<p>{{$.getIdentity.attributes.displayName}} now works in "
+                                 "{{$.getIdentity.attributes.department}}.</p>"}, "End"),
+                     "End": end}, 42, 1,
+                 description="Gives the access of the new department and tells the manager."),
+        workflow("leaver", "Leaver: disable accounts and open a ticket",
+                 changed("$.changes[?(@.attribute == 'cloudLifecycleState' && @.newValue == 'terminated')]"),
+                 "Get Accounts", {
+                     "Get Accounts": action("sp:get-accounts", {"identityId.$": "$.trigger.identity.id"},
+                                            "Disable AD account"),
+                     "Disable AD account": action("sp:manage-account", {
+                         "operation": "disable", "sourceId": "Active Directory",
+                         "accounts.$": "$.getAccounts.accounts"}, "Open a ServiceNow ticket"),
+                     "Open a ServiceNow ticket": action("sp:http", {
+                         "method": "post", "url": "http://servicenow.example.com/api/now/table/incident",
+                         "authenticationType": "BearerToken", "bearerToken": "demo-token-not-a-secret",
+                         "jsonRequestBody": {"short_description": "Leaver: {{$.trigger.identity.name}}"}},
+                                                        "End"),
+                     "End": end}, 18, 4),
+        workflow("weekly-report", "Weekly access report", {"type": "SCHEDULED", "attributes": {
+            "frequency": "weekly", "weeklyDays": ["Monday"], "weeklyTimes": ["08:00"],
+            "timeZone": "Europe/Paris"}},
+                 "Get active identities", {
+                     "Get active identities": action("sp:get-identities", {
+                         "searchQuery": "attributes.cloudLifecycleState:active"}, "Each identity"),
+                     "Each identity": action("sp:loop", {
+                         "input.$": "$.getActiveIdentities.identities", "start": "Get Access", "steps": {
+                             "Get Access": action("sp:get-access", {"identityId.$": "$.loop.loopInput.id"},
+                                                  "Next identity"),
+                             "Next identity": end}}, "Upload the report"),
+                     "Upload the report": action("sp:http", {
+                         "method": "post",
+                         "url": "https://reports.example.com/upload?format=csv&apikey=demo-key-1",
+                         "authenticationType": "NoAuth"}, "End"),
+                     "End": end}, 30, 0),
+        workflow("on-demand-access", "On-demand access with approval", {"type": "EXTERNAL", "attributes": {
+            "id": "idn:external-http", "clientId": "3f7c-demo-client",
+            "url": "https://example.api.identitynow.com/beta/workflows/execute/external/on-demand-access"}},
+                 "Ask the manager", {
+                     "Ask the manager": action("sp:interactive-form", {
+                         "formDefinitionId": "access-justification", "recipients.$": "$.trigger.managerId"},
+                         "Approved?"),
+                     "Approved?": {"type": "choice", "choiceList": [
+                         {"comparator": "BooleanEquals", "variableA.$": "$.askTheManager.formData.approved",
+                          "valueB": True, "nextStep": "Grant the role"}]},
+                     "Grant the role": action("sp:access:manage", {
+                         "requestType": "GRANT_ACCESS", "roleIds": ["HR Partner"],
+                         "requestedFor.$": "$.trigger.identityId"}, "End"),
+                     "End": end}, 6, 0),
+        workflow("warehouse-sync", "Sync every change to the data warehouse", changed(),
+                 "Send to the warehouse", {
+            "Send to the warehouse": action("sp:http", {
+                "method": "post", "url": "https://dwh.example.com/identities",
+                "requestHeaders": [{"key": "x-api-key", "value": "demo-key-2"}],
+                "jsonRequestBody": {"identity.$": "$.trigger.identity", "changes.$": "$.changes"}}, "End"),
+            "End": end}, 12804, 3),
+        workflow("badge-request", "Old badge request", {"type": "EVENT",
+                                                        "attributes": {"id": "idn:identity-created"}},
+                 "Create the badge", {
+                     "Create the badge": action("sp:manage-account", {
+                         "operation": "create", "sourceId": "badge-legacy",
+                         "identityId.$": "$.trigger.identity.id"}, "Notify security"),
+                     "Clean up": action("sp:send-email", {"recipientEmailList": ["security@example.com"],
+                                                          "subject": "Badge removed"}, "End"),
+                     "End": end}, 0, 0, enabled=False),
+    ]
+    workflows += copy.deepcopy(people.objects.workflows)
+    library = {
+        "sp:get-identity": ("Get Identity", "Gets the attributes of an identity."),
+        "sp:get-identities": ("Get Identities", "Gets the identities a search query finds."),
+        "sp:get-accounts": ("Get Accounts", "Gets the accounts of an identity."),
+        "sp:get-access": ("Get Access", "Gets the roles, access profiles and entitlements of an identity."),
+        "sp:access:manage": ("Manage Access", "Requests or revokes access for an identity."),
+        "sp:manage-account": ("Manage Accounts", "Enables, disables, unlocks or deletes accounts."),
+        "sp:send-email": ("Send Email", "Sends an email to identities or addresses."),
+        "sp:http": ("HTTP Request", "Calls an API of another system."),
+        "sp:interactive-form": ("Form", "Asks someone to fill in a form."),
+        "sp:loop": ("Loop", "Runs steps for each item of a list."),
+        "idn:identity-attributes-changed": ("Identity Attributes Changed",
+                                            "Attributes of an identity changed."),
+        "idn:identity-created": ("Identity Created", "An identity was created."),
+        "idn:source-account-aggregation-completed": ("Account Aggregation Completed",
+                                                     "An account aggregation of a source ended."),
+        "idn:external-http": ("External Trigger", "A call to the workflow's own URL, with an OAuth client."),
+    }
+    attributes = [{"name": m["identityAttributeName"]} for p in people.profiles
+                  for m in p["identityAttributeConfig"]["attributeTransforms"]]
+    names, named, read = catalogue(
+        shared.sources, shared.objects.roles, shared.objects.access_profiles,
+        [{"id": "hr-operations", "name": "HR Operations"}], [{"id": "access-justification",
+                                                              "name": "Access justification"}],
+        people.profiles, people.states.states, workflows, people.objects.rules, attributes)
+    runs = {"leaver": [{"startTime": "2026-10-14T09:00:12.000Z", "closeTime": "2026-10-14T09:00:40.000Z",
+                        "status": "Failed"},
+                       {"startTime": "2026-10-09T09:00:05.000Z", "closeTime": "2026-10-09T09:01:02.000Z",
+                        "status": "Completed"}],
+            "mover": [{"startTime": "2026-10-13T15:22:00.000Z", "closeTime": "2026-10-13T15:22:31.000Z",
+                       "status": "Completed"}],
+            "weekly-report": [{"startTime": "2026-10-12T06:00:00.000Z",
+                               "closeTime": "2026-10-12T06:04:10.000Z",
+                               "status": "Completed"}]}
+    return WorkflowDocData(workflows, [w["id"] for w in workflows], names, named, read, library, runs, "demo")
 
 
 def sample_snapshot():
@@ -1072,6 +1229,7 @@ def run(folder: str) -> list[str]:
         source_status,
         sync_impact,
         transform_analysis,
+        workflow_doc,
     )
     from isc_reporter.source_migration import Source
 
@@ -1165,6 +1323,11 @@ def run(folder: str) -> list[str]:
     out += [writer(base + extension, documented) for extension, writer in (
         (".xlsx", source_doc.write_xlsx), (".pdf", source_doc.write_pdf), (".docx", source_doc.write_docx),
         (".html", source_doc.write_html))]
+    documented = workflow_doc.analyse(sample_workflow_doc())
+    base = os.path.join(folder, "workflow-doc")
+    out += [writer(base + extension, documented) for extension, writer in (
+        (".xlsx", workflow_doc.write_xlsx), (".pdf", workflow_doc.write_pdf),
+        (".docx", workflow_doc.write_docx), (".html", workflow_doc.write_html))]
     taken = snapshot.write(sample_snapshot(), os.path.join(folder, "snapshot"), now=now)
     out.append(os.path.join(taken.folder, snapshot.MANIFEST))
     return out

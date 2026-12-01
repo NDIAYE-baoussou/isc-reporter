@@ -528,6 +528,38 @@ def _source_doc(args) -> int:
     return 0
 
 
+def _workflow_doc(args) -> int:
+    from isc_reporter import workflow_doc as report
+
+    if args.paths:
+        data = report.load_files(args.paths, args.workflow)
+    else:
+        data = report.fetch(_connect(args), args.workflow)
+    for note in data.notes:
+        log.warning("%s", note)
+    log.info("Reading the steps of %d workflow(s)", len(data.chosen))
+    result = report.analyse(data)
+    base = _base(args, "workflow-doc")
+    writers = {"xlsx": report.write_xlsx, "docx": report.write_docx, "html": report.write_html}
+    for fmt in dict.fromkeys(args.format):
+        path = base + "." + fmt
+        label = "Word" if fmt == "docx" else fmt.upper()
+        log.info("Writing the %s file", label)
+        start = time.perf_counter()
+        if fmt == "pdf":
+            report.write_pdf(path, result, args.title or "", args.pdf_max_rows)
+        else:
+            writers[fmt](path, result, args.title or "")
+        log.info("%s: %s (%.1f s)", label, path, time.perf_counter() - start)
+    for doc in result.docs:
+        log.info("%s (%s%s): %d step(s), acts on %s", doc.name, report.STARTS[doc.kind][1].lower(),
+                 "" if doc.enabled else ", disabled", len(doc.steps),
+                 ", ".join(dict.fromkeys(target for _, _, _, target in doc.acts)) or "nothing")
+    warnings = sum(1 for check in result.checks if check["Severity"] == "Warning")
+    log.info("%d workflow(s) documented; %d warning(s)", len(result.docs), warnings)
+    return 0
+
+
 def _role_impact(args) -> int:
     from isc_reporter import role_impact
 
@@ -666,7 +698,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="isc-reporter",
         description="Reports and change-impact analysis for SailPoint Identity Security Cloud: search, "
                     "certification campaigns, identity attribute history, source status and capabilities, "
-                    "source documentation with data flow maps, identity attribute mappings and transform "
+                    "source documentation with data flow maps, workflow documentation with a map of their "
+                    "steps, identity attribute mappings and transform "
                     "dependencies, lifecycle state maps, transform analysis with optimized drafts, leavers "
                     "who still have access, externals who left, source migrations, attribute sync forecasts, "
                     "role enablement impact and configuration snapshots. Read-only: deleting is the separate "
@@ -903,6 +936,23 @@ def build_parser() -> argparse.ArgumentParser:
                 aliases=["source-docs"])
     p.add_argument("--source", action="append", metavar="NAME",
                    help="only the sources with this name, * and ? as wildcards (repeatable; default: all)")
+    p.add_argument("--from", dest="paths", nargs="+", metavar="PATH",
+                   help="exported JSON files or folders (a snapshot) instead of the tenant")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
+    formats(p, ("xlsx", "pdf", "docx", "html"), default=("xlsx", "pdf", "docx", "html"))
+    output(p)
+
+    p = command("workflow-doc", _workflow_doc,
+                "Documentation of the workflows: what starts each one, its steps in order as a flow map, "
+                "what "
+                "each step does with its inputs in words, the data it reads, what it changes or sends, the "
+                "objects it names and whether they exist, its recent runs, with checks and a map of all the "
+                "workflows, as a workbook, a PDF, a Word document and an interactive page. Secrets are never "
+                "shown. Changes nothing.",
+                aliases=["workflows"])
+    p.add_argument("--workflow", action="append", metavar="NAME",
+                   help="only the workflows with this name, * and ? as wildcards (repeatable; default: all)")
     p.add_argument("--from", dest="paths", nargs="+", metavar="PATH",
                    help="exported JSON files or folders (a snapshot) instead of the tenant")
     p.add_argument("--title", help="report title")

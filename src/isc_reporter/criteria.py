@@ -10,6 +10,7 @@ that read the old source itself must be rewritten for the new one.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 
 from isc_reporter import attribute_usage
@@ -352,6 +353,49 @@ def criteria_text(node, names: dict[str, str], depth: int = 0) -> str:
         joined = f" {operation} ".join(parts)
         return f"({joined})" if depth and len(parts) > 1 else joined
     return _leaf_text(node, names) if isinstance(node.get("key"), dict) else ""
+
+
+#: The operations of role criteria, in words.
+OPERATION_WORDS = {"EQUALS": "is", "NOT_EQUALS": "is not", "CONTAINS": "contains",
+                   "DOES_NOT_CONTAIN": "does not contain", "STARTS_WITH": "starts with",
+                   "ENDS_WITH": "ends with", "GREATER_THAN": "is greater than", "LESS_THAN": "is less than",
+                   "GREATER_THAN_EQUALS": "is at least", "LESS_THAN_EQUALS": "is at most"}
+
+
+def attribute_words(name: str) -> str:
+    """An identity attribute for a reader: ``cloudLifecycleState`` -> "lifecycle state", ``jobCode`` ->
+    "job code"."""
+    if name.lower() == "cloudlifecyclestate":
+        return "lifecycle state"
+    if not re.fullmatch(r"[A-Za-z0-9]+", name):
+        return name
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).lower()
+
+
+def _leaf_words(leaf: dict, names: dict[str, str]) -> str:
+    key = leaf.get("key") if isinstance(leaf.get("key"), dict) else {}
+    key_type = str(key.get("type", "")).upper()
+    operation = str(leaf.get("operation", "")).upper()
+    verb = OPERATION_WORDS.get(operation, operation.lower().replace("_", " "))
+    value = leaf.get("stringValue", "")
+    if key_type in ("ACCOUNT", "ENTITLEMENT"):
+        source = names.get(key.get("sourceId") or "", key.get("sourceId") or "?")
+        kind = "entitlement" if key_type == "ENTITLEMENT" else "account attribute"
+        return f"the {kind} {key_attribute(key)} on {source} {verb} '{value}'"
+    return f"{attribute_words(key_attribute(key))} {verb} '{value}'"
+
+
+def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0) -> str:
+    """Role or dimension criteria for a reader: ``department is 'Finance' and lifecycle state is
+    'active'``."""
+    if not isinstance(node, dict):
+        return ""
+    if isinstance(node.get("children"), list) and node["children"]:
+        joiner = " or " if str(node.get("operation") or "AND").upper() == "OR" else " and "
+        parts = [part for part in (criteria_words(c, names, depth + 1) for c in node["children"]) if part]
+        joined = joiner.join(parts)
+        return f"({joined})" if depth and len(parts) > 1 else joined
+    return _leaf_words(node, names or {}) if isinstance(node.get("key"), dict) else ""
 
 
 def _segment_leaves(expression):

@@ -78,23 +78,41 @@ class Diagram:
 
 
 def arrange(nodes: list, links, style: Callable | None = None, colours: dict | None = None,
-            dashed: set | None = None, legend: list | None = None) -> Diagram:
+            dashed: set | None = None, legend: list | None = None, vertical: bool = False,
+            gaps: tuple[float, float] | None = None) -> Diagram:
     """Place *nodes*, whose ``layer`` is set, and route the *links* between them (each with ``source``,
     ``target``, ``number`` and ``when``). *style* gives the style of a link from the link and its target
-    box (by default its ``style``)."""
+    box (by default its ``style``). *vertical*: the layers are rows, from top to bottom, instead of
+    columns. *gaps*: between two layers, and between two boxes of a layer."""
     extras = {"colours": colours or {}, "dashed": dashed or set(), "legend": legend or []}
     if not nodes:
         return Diagram([], [], 0.0, 0.0, **extras)
     by_id = {node.id: node for node in nodes}
     links = [link for link in links if link.source in by_id and link.target in by_id]
-    _place(nodes, links, by_id)
+    if vertical:                 # laid out as columns, then turned: rows of the same boxes
+        for node in nodes:
+            node.w, node.h = node.h, node.w
+    _place(nodes, links, by_id, *(gaps or (GAP_X, GAP_Y)))
     edges = _route(links, by_id, nodes, style or (lambda link, target: link.style))
     diagram = _frame(nodes, edges)
+    if vertical:
+        _transpose(diagram)
     diagram.colours, diagram.dashed, diagram.legend = extras["colours"], extras["dashed"], extras["legend"]
     return diagram
 
 
-def _place(nodes: list, links, by_id: dict) -> None:
+def _transpose(diagram: Diagram) -> None:
+    """The diagram mirrored on its diagonal: columns become rows."""
+    for node in diagram.nodes:
+        node.x, node.y, node.w, node.h = node.y, node.x, node.h, node.w
+    for edge in diagram.edges:
+        edge.points = [(y, x) for x, y in edge.points]
+        edge.arrow = [(y, x) for x, y in edge.arrow]
+        edge.label = (edge.label[1], edge.label[0])
+    diagram.width, diagram.height = diagram.height, diagram.width
+
+
+def _place(nodes: list, links, by_id: dict, gap_x: float = GAP_X, gap_y: float = GAP_Y) -> None:
     layers: dict[int, list] = {}
     for node in nodes:
         layers.setdefault(node.layer, []).append(node)
@@ -119,17 +137,17 @@ def _place(nodes: list, links, by_id: dict) -> None:
             group.sort(key=centre)
             for i, node in enumerate(group):
                 place[node.id] = i
-    tallest = max(sum(n.h for n in group) + GAP_Y * (len(group) - 1) for group in layers.values())
+    tallest = max(sum(n.h for n in group) + gap_y * (len(group) - 1) for group in layers.values())
     x = 0.0
     for index in sorted(layers):
         group = layers[index]
-        height = sum(n.h for n in group) + GAP_Y * (len(group) - 1)
+        height = sum(n.h for n in group) + gap_y * (len(group) - 1)
         y = (tallest - height) / 2
         width = max(n.w for n in group)
         for node in group:
             node.x, node.y = x + (width - node.w) / 2, y
-            y += node.h + GAP_Y
-        x += width + GAP_X
+            y += node.h + gap_y
+        x += width + gap_x
 
 
 def bezier(points, t: float) -> tuple[float, float]:

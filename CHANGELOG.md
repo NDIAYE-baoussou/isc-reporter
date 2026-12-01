@@ -5,6 +5,67 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `workflow-doc` (alias `workflows`): the documentation of the workflows, rebuilt from their
+  configuration, in a workbook, a PDF, a Word document and an interactive page that works offline.
+  - **A map of all the workflows**: what starts them (each event, a schedule, a call to their
+    API), the workflows, and what they act on (the accounts of each source, access, emails, each
+    other system they call, forms).
+  - **The flow of each workflow** from top to bottom: its trigger, its steps in order, the numbered
+    branches of its conditions with their condition in words, its loops; the steps nothing leads to
+    and the steps that do not exist stand out.
+  - For each workflow: what starts it (the event, its filter in words, its schedule), each step in
+    plain words with its inputs (`$.getIdentity.attributes.department` reads *attributes.department
+    of step 'Get Identity'*), the data it reads, what it changes or sends, the objects it names
+    (sources, identity attributes, lifecycle states, roles, access profiles, forms, governance
+    groups) and whether they exist, its recent runs. On a tenant, actions and triggers are named as
+    in its workflow library.
+  - Checks: missing or unreachable steps, a condition without a default branch, a trigger on every
+    change of every identity without a filter, a call in clear text or without authentication, a
+    secret in a URL, a missing object, frequent or recent failures.
+  - Secrets (passwords, tokens, client secrets, authorization and key headers, keys in URLs) are
+    hidden before anything is written. `--workflow` chooses the workflows; `--from` reads a
+    snapshot. The demo includes the report.
+- The interactive pages (`mappings`, `lifecycle`, `source-doc`, `workflow-doc`) are easier to scan:
+  - a summary bar at the top: warnings, information and the key counts of what is shown (states,
+    transitions, steps, runs, failures, objects not found...), each a click away from what it counts;
+    in `mappings`, it filters the list to the transforms not found, not used or in a circular
+    dependency, or to the identity attributes with warnings;
+  - the checks can be narrowed to the warnings or the information, and a check about a step or a
+    state opens it;
+  - severities, statuses (enabled, disabled, not found, failed) and warning counts are coloured
+    pills; the tab of the checks shows the number of warnings in red;
+  - tables: numbers aligned to the right, identifiers in monospace, words no longer cut in the
+    middle, light stripes, and cells taller than six lines folded behind *Show all*;
+  - the details panel is in sections (overview, logic, relationships, points to check), and JSON
+    definitions and transform trees are bounded blocks with a *Copy* button;
+  - the toolbar keeps the view and filter buttons apart from the export ones, and the active
+    filter or tab is filled with the accent colour.
+  The pages share these styles and this script (`templates/report.css` and `report.js`).
+- `lifecycle`: **a role is listed in every lifecycle state its criteria select**, not only the states
+  they name: *lifecycle state is not 'terminated'* selects all the others, *is 'active' or 'gardenLeave'*
+  both, *starts with 'act'* every state that does, and conditions on other attributes are taken into
+  account. For each state, the members of a role get it *always*, *with its other conditions*, or the
+  criteria *leave it out*. A new *Roles* sheet, PDF section, Word chapter and HTML tab give one line per
+  role with its states profile by profile and its criteria in plain words (*department is 'Finance' and
+  lifecycle state is 'active'*); each state lists the roles its identities get. Before, *is not
+  'terminated'* was only shown as 'terminated: does not match'.
+- The Word documents (`lifecycle`, `source-doc`, `workflow-doc`) are written for readers who do not
+  configure ISC:
+  - an *At a glance* box on the first page: the figures and the warnings to review;
+  - each chapter opens with a plain summary (*This workflow runs when this happens: Identity Attributes
+    Changed, only when lifecycle state changes to 'terminated'. It changes accounts on Active Directory
+    and calls servicenow.example.com.*) and a box of what needs a review, or that nothing does;
+  - technical details (transform trees, JSON definitions, the filter of a trigger, the inputs of the
+    steps, account schemas, identifiers) come last in each chapter, in bordered monospaced boxes;
+  - warnings, information, enabled, disabled, missing and failed values are coloured, a table's caption
+    stays with it, its header row repeats on each page and no row is split;
+  - correlation is written in words (*an account belongs to the identity whose uid is the same as its
+    employeeID*), steps as what they do.
+- `workflow-doc`: trigger filters in words everywhere (*only when lifecycle state changes to
+  'terminated'*, *only when the source name is 'HR System' and the status is 'Error'*).
+- PDF tables: a very long word in one column no longer leaves another narrower than its margins,
+  which stopped the PDF.
+
 ## [0.8.2] - 2026-11-30
 
 - `lifecycle` no longer seems blocked on a `cloudLifecycleState` mapping with a long `#if` /

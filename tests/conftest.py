@@ -77,7 +77,7 @@ class FakeIsc:
     """Stands in for :class:`isc_reporter.client.Isc`."""
 
     APIS = ("access_profiles", "accounts", "campaigns", "campaign_filters", "certifications",
-            "certification_summaries", "connector_rules", "dimensions", "governance_groups",
+            "certification_summaries", "connector_rules", "custom_forms", "dimensions", "governance_groups",
             "identity_attributes", "identity_history", "identity_profiles", "lifecycle_states",
             "managed_clusters", "non_employee", "password_policies", "roles", "search", "segments",
             "service_desk_integrations", "sod_policies", "sources", "task_management", "transforms",
