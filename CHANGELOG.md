@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-01
+
 - `migration`: a **Roles** sheet, a section of the PDF and `roles.csv`, with one line per role or
   dimension to review: what ties it to the old source, the criteria concerned, the impact, what to do,
   and the whole of its membership criteria in plain words and as written. They were only lines of the
