@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
 - `workflow-doc` (alias `workflows`): the documentation of the workflows, rebuilt from their
   configuration, in a workbook, a PDF, a Word document and an interactive page that works offline.
   - **A map of all the workflows**: what starts them (each event, a schedule, a call to their
