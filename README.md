@@ -725,6 +725,10 @@ draft is written.
   - **segments** whose visibility uses impacted identity attributes;
   - **workflows** and **connector rules** that name the old source, and the rules it runs;
   - **password policies** that cover it.
+- *Roles* (also in `roles.csv`): one line per role or dimension to review, with what ties it to the
+  old source (an identity attribute computed from it, its accounts or entitlements in the criteria,
+  its access profiles), the criteria concerned, the impact and what to do, and the whole of its
+  membership criteria, in plain words and as written.
 - *Identity attributes*: those computed from the old source, directly or from another impacted
   attribute, and the objects that use them.
 - *Old source*: its configuration to recreate on the new one (connector, owner, correlation, rules,

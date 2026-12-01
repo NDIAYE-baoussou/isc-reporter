@@ -70,6 +70,7 @@ class Plan:
     drafts: dict[str, dict] = field(default_factory=dict)       # relative path -> JSON
     impacted: dict[str, str] = field(default_factory=dict)      # identity attribute -> why it may change
     criteria: list[dict] = field(default_factory=list)          # rows of the Impacts sheet
+    roles: list[dict] = field(default_factory=list)             # rows of the Roles sheet (ROLE_COLUMNS)
     criteria_analysed: bool = False                             # some objects besides profiles were read
     criteria_notes: list[str] = field(default_factory=list)     # what could not be read
     chosen: bool = True                                         # False: the new source is not chosen yet
@@ -292,6 +293,7 @@ def analyse(profiles: list[dict], transforms: dict[str, dict], old: Source, new:
         rows.sort(key=lambda r: (r["Severity"] != WARNING, source_usage.TYPE_ORDER.index(r["Type"]),
                                  r["Object"].lower()))
         plan.criteria = rows
+        plan.roles = role_rows(rows, objects, old, new)
         plan.criteria_notes = list(objects.notes)
         plan.analysed = source_usage.analysed(objects, profiles)
         plan.criteria_analysed = any(plan.analysed.values())
@@ -432,6 +434,13 @@ READ_ME = [
                 "it, password "
                 "policies. 'Where' is the part concerned, 'Definition' the whole of it. Warning: an enabled "
                 "object that stops working or changes who gets access; Info: to check."),
+    ("Roles", "One line per role or dimension to review: what ties it to the old source (an identity "
+              "attribute computed from it, its account attributes or entitlements in the criteria, its "
+              "access profiles), the criteria concerned, the impact, what to do, and the whole of its "
+              "criteria in plain words and as written. Role membership is recomputed at each identity "
+              "refresh: if an identity attribute gets new values (codes, case, format), identities gain or "
+              "lose roles and their access; a criterion on an account attribute or entitlement of the old "
+              "source stops matching once its accounts are gone. Also in roles.csv."),
     ("Profiles", "Impacted identity profiles and what to do with each."),
     ("Identity attributes", "The identity attributes computed from the old source, directly or from another "
                             "impacted attribute, and the objects that use them: their values may change."),
@@ -445,10 +454,6 @@ READ_ME = [
     ("Old source", "The configuration of the old source to recreate on the new one: connector, owner, "
                    "correlation, rules, provisioning policies, access profiles, entitlements, password "
                    "policies. Its connection settings are not shown."),
-    ("Role criteria", "Role membership is recomputed at each identity refresh: if an identity attribute "
-                      "gets new values (codes, case, format), identities gain or lose roles and their "
-                      "access. A criterion on an account attribute or entitlement of the old source stops "
-                      "matching once its accounts are gone."),
     ("Checks", "Points to review, Warning first."),
     ("Drafts", "identity-profiles/ and transforms/ next to this workbook: JSON ready to review and create, "
                "written once the new source is chosen. Nothing has been changed in the tenant."),
@@ -466,6 +471,51 @@ def _result(status: str) -> str:
     if status.upper().startswith("TO DEFINE") or "NOT in the new schema" in status:
         return "To define"
     return "Assumed" if "assumed" in status else "OK"
+
+
+ROLE_COLUMNS = ["Severity", "Role", "Type", "Enabled", "Depends on the old source through", "Where", "Impact",
+                "Action", "Criteria", "Definition"]
+
+
+def role_rows(rows: list[dict], objects, old: Source, new: Source) -> list[dict]:
+    """One row per role or dimension of the Impacts rows (see :data:`ROLE_COLUMNS`): what ties it to the old
+    source, its impacts and actions together, and its whole criteria, in plain words and as written."""
+    names = {s.get("id", ""): s.get("name", "") for s in objects.sources or [] if s.get("id")}
+    for source in (old, new):
+        if source.id:
+            names.setdefault(source.id, source.name)
+    definitions = {}
+    for role in objects.roles or []:
+        definitions[(criteria.ROLE, role.get("name", ""))] = (role.get("membership") or {}).get("criteria")
+        for dimension in role.get("dimensions") or []:
+            definitions[(criteria.DIMENSION, f"{role.get('name', '')} / {dimension.get('name', '')}")] = (
+                dimension.get("membership") or {}).get("criteria")
+    grouped: dict[tuple[str, str], dict] = {}
+    for row in rows:
+        if row["Type"] not in (criteria.ROLE, criteria.DIMENSION):
+            continue
+        key = (row["Type"], row["Object"])
+        entry = grouped.setdefault(key, {"Severity": INFO, "Role": row["Object"], "Type": row["Type"],
+                                         "Enabled": row["Enabled"], "uses": [], "where": [], "impacts": [],
+                                         "actions": []})
+        if row["Severity"] == WARNING:
+            entry["Severity"] = WARNING
+        for part, column in (("uses", "Uses"), ("where", "Where"), ("impacts", "Impact"),
+                             ("actions", "Action")):
+            if row[column] and row[column] not in entry[part]:
+                entry[part].append(row[column])
+    out = []
+    for key, entry in grouped.items():
+        node = definitions.get(key)
+        out.append({"Severity": entry["Severity"], "Role": entry["Role"], "Type": entry["Type"],
+                    "Enabled": entry["Enabled"],
+                    "Depends on the old source through": "\n".join(entry["uses"]),
+                    "Where": "\n".join(entry["where"]), "Impact": "\n".join(entry["impacts"]),
+                    "Action": "\n".join(entry["actions"]),
+                    "Criteria": criteria.criteria_words(node, names) if node else "",
+                    "Definition": criteria.criteria_text(node, names) if node else ""})
+    return sorted(out, key=lambda r: (r["Severity"] != WARNING, r["Type"] != criteria.ROLE,
+                                      r["Role"].lower()))
 
 
 def overview_rows(plan: Plan) -> list[dict]:
@@ -489,8 +539,10 @@ def overview_rows(plan: Plan) -> list[dict]:
             rows.append((kind, "not analysed", "", source_usage.WHAT_TO_DO[kind]))
             continue
         warned = {r["Object"] for r in found if r["Severity"] == WARNING}
-        rows.append((kind, len({r["Object"] for r in found}), len(warned),
-                     source_usage.WHAT_TO_DO[kind] if found else "Nothing to change."))
+        what = source_usage.WHAT_TO_DO[kind] if found else "Nothing to change."
+        if found and kind in (criteria.ROLE, criteria.DIMENSION):
+            what += " See the Roles sheet."
+        rows.append((kind, len({r["Object"] for r in found}), len(warned), what))
     return [dict(zip(OVERVIEW_COLUMNS, row, strict=True)) for row in rows]
 
 
@@ -570,6 +622,8 @@ def build_dashboard(plan: Plan, title: str = "") -> dashboard.Dashboard:
         dashboard.Table("Next steps", next_steps, wide=WIDE),
         dashboard.Table("Overview", overview, wide=WIDE, red_positive={"Warnings"}),
         dashboard.Table("Impacts", plan.criteria, wide=WIDE, fills={"Severity": SEVERITY_FILLS}),
+        dashboard.Table("Roles", plan.roles, wide=WIDE | {"Depends on the old source through", "Criteria"},
+                        fills={"Severity": SEVERITY_FILLS}),
         dashboard.Table("Profiles", profiles, wide=WIDE),
         dashboard.Table("Identity attributes", attribute_rows(plan), wide=WIDE),
         dashboard.Table("Attribute mapping", attributes, wide=WIDE, fills={"Result": RESULT_FILLS}),
@@ -587,6 +641,8 @@ def build_dashboard(plan: Plan, title: str = "") -> dashboard.Dashboard:
                           ["Old attribute", "New attribute", "Result", "Uses"]),
         dashboard.Section("Mappings that change", [m for m in mappings if m["Change"] != "unchanged"],
                           ["Profile", "Identity attribute", "Change", "Today", "After the migration"]),
+        dashboard.Section("Roles and dimensions to review", plan.roles,
+                          ["Severity", "Role", "Depends on the old source through", "Criteria", "Action"]),
         dashboard.Section("Objects to change", plan.criteria,
                           ["Severity", "Type", "Object", "Where", "Uses", "Action"]),
         dashboard.Section("Old source", plan.source, ["Setting", "Old source", "On the new source"]),
@@ -603,7 +659,8 @@ def build_dashboard(plan: Plan, title: str = "") -> dashboard.Dashboard:
         colours={"OK": dashboard.GREEN, "Assumed": dashboard.AMBER, "To define": dashboard.RED,
                  "unchanged": dashboard.GREY, "changed": dashboard.GREEN, "to complete": dashboard.RED},
         wide_pdf={"Step", "Action", "Attributes to change", "Today", "After the migration", "Details",
-                  "Object", "Where", "Uses", "What to do", "Old source", "On the new source"},
+                  "Object", "Where", "Uses", "What to do", "Old source", "On the new source",
+                  "Depends on the old source through", "Criteria"},
         alert=lambda row: row.get("Severity") == WARNING or row.get("Result") == "To define")
 
 
@@ -629,6 +686,9 @@ def write_outputs(plan: Plan, folder: str, pdf: bool = True) -> str:
     write_table(os.path.join(folder, "attribute-mapping.csv"), ["old_attribute", "new_attribute", "status"],
                 [[a, i["new_attribute"], i["status"]] for a, i in sorted(plan.attributes.items())],
                 delimiter=";")
+    if plan.roles:
+        write_table(os.path.join(folder, "roles.csv"), ROLE_COLUMNS,
+                    [[row[c] for c in ROLE_COLUMNS] for row in plan.roles], delimiter=";")
     report = build_dashboard(plan)
     path = dashboard.write_xlsx(report, os.path.join(folder, "source-migration.xlsx"))
     if pdf:

@@ -316,7 +316,7 @@ def test_cli_without_new_source(tmp_path):
     out = tmp_path / "out"
     assert cli.main(["migration", "--old-source", "AD", "--from", str(exports), "-o", str(out),
                      "--log-dir", ""]) == 0
-    assert sorted(os.listdir(out)) == ["attribute-mapping.csv", "source-migration.pdf",
+    assert sorted(os.listdir(out)) == ["attribute-mapping.csv", "roles.csv", "source-migration.pdf",
                                        "source-migration.xlsx"]
     book = load_workbook(out / "source-migration.xlsx")
     impacts = [(row[1], row[2]) for row in book["Impacts"].iter_rows(min_row=2, values_only=True)]

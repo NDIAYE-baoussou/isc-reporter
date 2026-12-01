@@ -5,6 +5,11 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `migration`: a **Roles** sheet, a section of the PDF and `roles.csv`, with one line per role or
+  dimension to review: what ties it to the old source, the criteria concerned, the impact, what to do,
+  and the whole of its membership criteria in plain words and as written. They were only lines of the
+  *Impacts* sheet, among the other objects, although the dashboard counted them.
+
 ## [0.10.0] - 2026-12-01
 
 - `applications` (alias `apps`): **the applications with the fields you choose**, in a workbook, a PDF

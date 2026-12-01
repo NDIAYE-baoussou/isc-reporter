@@ -6,7 +6,7 @@ import os
 import pytest
 
 from isc_reporter import cli
-from isc_reporter.source_migration import NEW_SOURCE_ID, Source, analyse
+from isc_reporter.source_migration import NEW_SOURCE_ID, Source, analyse, overview_rows
 
 
 def account(attribute, source="HR"):
@@ -196,7 +196,7 @@ def test_cli_offline(tmp_path):
     from openpyxl import load_workbook
 
     book = load_workbook(out / "source-migration.xlsx")
-    assert book.sheetnames == ["Dashboard", "Next steps", "Overview", "Impacts", "Profiles",
+    assert book.sheetnames == ["Dashboard", "Next steps", "Overview", "Impacts", "Roles", "Profiles",
                                "Identity attributes", "Attribute mapping", "Mappings", "Transforms",
                                "Old source", "Checks", "Chart data", "Read me"]
     overview = {row[0]: row[1] for row in book["Overview"].iter_rows(min_row=2, values_only=True)}
@@ -262,6 +262,41 @@ def test_old_source_attributes_of_criteria_join_the_attribute_mapping(criteria_p
                                            "Impact", "Action", "Definition"]
     assert sheet.max_row == 9
     assert "managerId;;TO DEFINE" in (tmp_path / "attribute-mapping.csv").read_text(encoding="utf-8-sig")
+
+
+def test_roles_sheet_has_one_line_per_role_or_dimension(criteria_plan, tmp_path):
+    roles = {row["Role"]: row for row in criteria_plan.roles}
+    assert list(roles) == ["Finance", "Managers / Leavers", "Old HR group"]   # warnings first
+    finance = roles["Finance"]
+    assert (finance["Severity"], finance["Type"], finance["Enabled"]) == ("Warning", "Role", "yes")
+    assert finance["Depends on the old source through"].splitlines() == [
+        "identity attribute 'department'", "HR account attribute 'status'"]
+    assert finance["Action"].splitlines() == [
+        'Check that the new source gives the value "Finance" to the same identities.',
+        "Rewrite on Workday: Workday.status"]
+    assert finance["Criteria"] == ("(department is 'Finance' and location is 'Paris') or the account "
+                                   "attribute status on HR is 'A'")
+    assert finance["Definition"].startswith('(identity.department EQUALS "Finance"')
+    leavers = roles["Managers / Leavers"]
+    assert (leavers["Type"], leavers["Criteria"]) == ("Role dimension", "lifecycle state is 'inactive'")
+    assert (roles["Old HR group"]["Severity"], roles["Old HR group"]["Enabled"]) == ("Info", "no")
+    overview = {row["Object type"]: row for row in overview_rows(criteria_plan)}
+    assert overview["Role"]["What to do"].endswith("See the Roles sheet.")
+
+    from openpyxl import load_workbook
+
+    from isc_reporter.source_migration import ROLE_COLUMNS, build_dashboard, write_outputs
+
+    sections = {section.title: section for section in build_dashboard(criteria_plan).sections}
+    assert len(sections["Roles and dimensions to review"].rows) == 3           # in the PDF
+
+    write_outputs(criteria_plan, str(tmp_path), pdf=True)
+    sheet = load_workbook(tmp_path / "source-migration.xlsx")["Roles"]
+    assert [c.value for c in sheet[1]] == ROLE_COLUMNS
+    assert [row[1] for row in sheet.iter_rows(min_row=2, values_only=True)] == list(roles)
+    lines = (tmp_path / "roles.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert lines[0] == ";".join(ROLE_COLUMNS)
+    assert (tmp_path / "source-migration.pdf").read_bytes()[:4] == b"%PDF"
 
 
 def test_attributes_computed_from_impacted_ones_are_impacted_too():
