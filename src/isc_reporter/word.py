@@ -203,7 +203,8 @@ class Document:
     def table(self, headers: list[str], rows: list[list], widths: list[float] | None = None,
               fills: dict[str, dict[str, str]] | None = None, keys: bool = False, mono: set | None = None,
               caption: str = "", tones: dict[str, str] | None = None, alert: set | None = None) -> None:
-        """A table across the page; its header row repeats on each page and no row is split. *widths* are
+        """A table across the page; its header row repeats on each page and a row is not split, unless it is
+        too tall for a page: Word would hide what does not fit. *widths* are
         relative; *fills* gives, per column, the look of a cell by its value: a name of :data:`TONES` (a
         coloured background and bold text of the same hue) or a background colour; *mono* names the
         columns of technical values, shown in a monospaced font; in the columns of *alert* (counts of
@@ -248,7 +249,8 @@ class Document:
                     font = MONO if mono and name in mono else ""
                     cells.append(self._cell(text, width, fill or ("" if keys or index % 2 == 0 else BAND),
                                             Run("", font=font) if font else None))
-            out.append(f"<w:tr><w:trPr><w:cantSplit/></w:trPr>{''.join(cells)}</w:tr>")
+            whole = "" if _taller_than_a_page(row, grid) else "<w:trPr><w:cantSplit/></w:trPr>"
+            out.append(f"<w:tr>{whole}{''.join(cells)}</w:tr>")
         out.append("</w:tbl>")
         self.body.append("".join(out))
         self.paragraph("", style="Spacer")
@@ -337,6 +339,18 @@ class Document:
                    '<w:docGrid w:linePitch="360"/></w:sectPr>')
         return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document {NAMESPACES}>'
                 f'<w:body>{"".join(self.body)}{section}</w:body></w:document>')
+
+
+def _taller_than_a_page(row: list, grid: list[int]) -> bool:
+    """Whether a row of a table may be taller than most of a page: its longest cell, in lines of 9 points
+    of about 4 points a character (an estimate on the high side)."""
+    room = (PAGE_HEIGHT - 2 * MARGIN) * 0.8
+    for value, width in zip(row, grid, strict=True):
+        per_line = max(1, (width - 160) // 80)
+        lines = sum(max(1, -(-len(part) // per_line)) for part in clean(value).split("\n"))
+        if lines * 230 + 80 > room:
+            return True
+    return False
 
 
 def _content_types(extensions: list[str]) -> str:

@@ -360,12 +360,14 @@ def write_pdf(dashboard: Dashboard, path: str, max_rows: int = 500) -> str:
         if len(rows) > max_rows:
             story.append(Paragraph(escape(f"First {max_rows} of {len(rows)}; the Excel file has all."), grey))
         widths = _pdf_widths(columns, rows[:200], usable, dashboard.wide_pdf, percent)
+        tallest = (page[1] - margin - 14 * mm) * CELL_SHARE
 
         def row_style(row):
             return alert if dashboard.alert and dashboard.alert(row) else small
 
         table = Table([[Paragraph(f"<b>{escape(c)}</b>", head) for c in columns]] +
-                      [[Paragraph(_pdf_markup(r.get(c), c, percent), row_style(r)) for c in columns]
+                      [[_pdf_cell(pdf_value(r.get(c), c, percent), row_style(r), width - 6, tallest)
+                        for c, width in zip(columns, widths, strict=True)]
                        for r in rows[:max_rows]],
                       colWidths=widths, repeatRows=1)
         table.setStyle(TableStyle([
@@ -432,8 +434,35 @@ def pdf_value(value, column: str, percent: set) -> str:
     return str(value)
 
 
-def _pdf_markup(value, column: str, percent: set) -> str:
-    return escape(pdf_value(value, column, percent)).replace("\n", "<br/>")
+#: The share of a page a cell of a PDF table may take: a row cannot run over two pages, so a longer text
+#: is cut, with :data:`CUT` at its end.
+CELL_SHARE = 0.55
+CUT = " … [cut here: the Excel file has the whole text]"
+
+
+def _pdf_cell(text: str, style, width: float, height: float):
+    """The paragraph of a cell of *width* points, its text cut so that it is at most *height* points tall."""
+    from reportlab.platypus import Paragraph
+
+    def paragraph(value: str):
+        return Paragraph(escape(value).replace("\n", "<br/>"), style)
+
+    # a generous estimate first: most cells are far from too tall, and measuring them all would be slow
+    lines = text.count("\n") + len(text) * style.fontSize * 0.6 / max(width, 1.0)
+    if lines * style.leading < height * 0.7 or paragraph(text).wrap(width, 1e9)[1] <= height:
+        return paragraph(text)
+    low, high = 0, len(text)
+    while low < high:                                # the longest beginning that fits, with the note
+        middle = (low + high + 1) // 2
+        if paragraph(text[:middle].rstrip() + CUT).wrap(width, 1e9)[1] <= height:
+            low = middle
+        else:
+            high = middle - 1
+    kept = text[:low]
+    space = max(kept.rfind(" "), kept.rfind("\n"))
+    if space > low * 0.8:                            # at the end of a word
+        kept = kept[:space]
+    return paragraph(kept.rstrip() + CUT)
 
 
 def _pdf_chart(dashboard: Dashboard, chart: Chart, width: float):

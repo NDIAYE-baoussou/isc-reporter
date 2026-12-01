@@ -372,30 +372,88 @@ def attribute_words(name: str) -> str:
     return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).lower()
 
 
-def _leaf_words(leaf: dict, names: dict[str, str]) -> str:
+#: The values of a list said in full; beyond, the first ones and how many more.
+LIST_LIMIT = 8
+
+
+def _subject(leaf: dict, names: dict[str, str]) -> str:
     key = leaf.get("key") if isinstance(leaf.get("key"), dict) else {}
     key_type = str(key.get("type", "")).upper()
-    operation = str(leaf.get("operation", "")).upper()
-    verb = OPERATION_WORDS.get(operation, operation.lower().replace("_", " "))
-    value = leaf.get("stringValue", "")
     if key_type in ("ACCOUNT", "ENTITLEMENT"):
         source = names.get(key.get("sourceId") or "", key.get("sourceId") or "?")
         kind = "entitlement" if key_type == "ENTITLEMENT" else "account attribute"
-        return f"the {kind} {key_attribute(key)} on {source} {verb} '{value}'"
-    return f"{attribute_words(key_attribute(key))} {verb} '{value}'"
+        return f"the {kind} {key_attribute(key)} on {source}"
+    return attribute_words(key_attribute(key))
+
+
+def _leaf_words(leaf: dict, names: dict[str, str]) -> str:
+    operation = str(leaf.get("operation", "")).upper()
+    verb = OPERATION_WORDS.get(operation, operation.lower().replace("_", " "))
+    return f"{_subject(leaf, names)} {verb} '{leaf.get('stringValue', '')}'"
+
+
+def _listed(values: list[str], last: str) -> str:
+    """``'a', 'b' or 'c'``; beyond :data:`LIST_LIMIT` values, how many, and the first ones between
+    brackets: ``400 values ('a', 'b'... and 392 more)``."""
+    quoted = [f"'{value}'" for value in values]
+    if len(quoted) > LIST_LIMIT:
+        return f"{len(quoted)} values ({', '.join(quoted[:LIST_LIMIT])} and {len(quoted) - LIST_LIMIT} more)"
+    return ", ".join(quoted[:-1]) + f" {last} {quoted[-1]}" if len(quoted) > 1 else quoted[0]
+
+
+def _same(leaf, operation: str) -> str | None:
+    """The key of a leaf, as text, when it has *operation*: leaves on the same key are said together."""
+    if not isinstance(leaf, dict) or leaf.get("children") or not isinstance(leaf.get("key"), dict):
+        return None
+    if str(leaf.get("operation", "")).upper() != operation:
+        return None
+    return repr(sorted((str(k), str(v)) for k, v in leaf["key"].items()))
 
 
 def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0) -> str:
-    """Role or dimension criteria for a reader: ``department is 'Finance' and lifecycle state is
-    'active'``."""
+    """Role or dimension criteria for a reader: ``department is 'Finance' and lifecycle state is 'active'``.
+    Alternatives on one attribute are said once (``department is 'Sales' or 'Finance'``, ``lifecycle state is
+    neither 'inactive' nor 'terminated'``), and a long list of them in short (``department is one of 400
+    values ('A', 'B'... and 392 more)``)."""
+    names = names or {}
     if not isinstance(node, dict):
         return ""
-    if isinstance(node.get("children"), list) and node["children"]:
-        joiner = " or " if str(node.get("operation") or "AND").upper() == "OR" else " and "
-        parts = [part for part in (criteria_words(c, names, depth + 1) for c in node["children"]) if part]
-        joined = joiner.join(parts)
-        return f"({joined})" if depth and len(parts) > 1 else joined
-    return _leaf_words(node, names or {}) if isinstance(node.get("key"), dict) else ""
+    children = node.get("children")
+    if not (isinstance(children, list) and children):
+        return _leaf_words(node, names) if isinstance(node.get("key"), dict) else ""
+    either = str(node.get("operation") or "AND").upper() == "OR"
+    operation = "EQUALS" if either else "NOT_EQUALS"
+    groups: dict[str, list[dict]] = {}
+    order: list = []
+    for child in children:
+        same = _same(child, operation)
+        if same is None:
+            order.append(child)
+        elif same in groups:
+            groups[same].append(child)
+        else:
+            groups[same] = [child]
+            order.append(same)
+    parts = []
+    for item in order:
+        if not isinstance(item, str):
+            parts.append(criteria_words(item, names, depth + 1))
+            continue
+        leaves = groups[item]
+        values = [str(leaf.get("stringValue", "")) for leaf in leaves]
+        subject = _subject(leaves[0], names)
+        if len(values) == 1:
+            parts.append(_leaf_words(leaves[0], names))
+        elif either:
+            counted = "one of " if len(values) > LIST_LIMIT else ""
+            parts.append(f"{subject} is {counted}{_listed(values, 'or')}")
+        elif len(values) == 2:
+            parts.append(f"{subject} is neither '{values[0]}' nor '{values[1]}'")
+        else:
+            parts.append(f"{subject} is none of {_listed(values, 'and')}")
+    parts = [part for part in parts if part]
+    joined = (" or " if either else " and ").join(parts)
+    return f"({joined})" if depth and len(parts) > 1 else joined
 
 
 def _segment_leaves(expression):

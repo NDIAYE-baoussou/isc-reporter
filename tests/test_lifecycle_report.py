@@ -149,7 +149,7 @@ def test_a_role_on_several_lifecycle_states():
     rows = {row["Role"]: row for row in report.role_rows(result)}
     assert rows["Desk"]["Gets it in"] == "Employees: Active, Leave\nContractors: Active"
     assert rows["Desk"]["Identity profiles"] == "Employees, Contractors"
-    assert rows["Desk"]["Criteria"] == "lifecycle state is 'active' or lifecycle state is 'leave'"
+    assert rows["Desk"]["Criteria"] == "lifecycle state is 'active' or 'leave'"
     assert rows["Not gone"]["Gets it in"] == "Employees: Active, Leave\nContractors: Active"  # all but one
     assert rows["Not gone"]["Left out"] == "Employees: Inactive"
     finance = rows["Finance"]
@@ -311,3 +311,60 @@ def test_cli_from_the_tenant(tmp_path, monkeypatch):
     transitions = [r for r in book["Transitions"].iter_rows(min_row=2, values_only=True)]
     assert [(r[2], r[3], r[4]) for r in transitions] == [("Active", "Inactive", "Time")]
     assert (tmp_path / "tenant.html").exists() and not (tmp_path / "tenant.pdf").exists()
+
+
+def test_criteria_in_words_group_the_values_of_one_attribute():
+    def on(operation, value, attribute="cloudLifecycleState"):
+        return {"operation": operation, "stringValue": value,
+                "key": {"type": "IDENTITY", "property": f"attribute.{attribute}"}}
+
+    assert criteria.criteria_words({"operation": "AND", "children": [
+        on("NOT_EQUALS", "inactive"), on("NOT_EQUALS", "terminated")]}) == \
+        "lifecycle state is neither 'inactive' nor 'terminated'"
+    assert criteria.criteria_words({"operation": "AND", "children": [
+        on("NOT_EQUALS", "a"), on("EQUALS", "Sales", "department"), on("NOT_EQUALS", "b"), on("NOT_EQUALS",
+                                                                                              "c")]}) \
+        == "lifecycle state is none of 'a', 'b' and 'c' and department is 'Sales'"
+    many = {"operation": "AND", "children": [
+        {"operation": "OR", "children": [on("EQUALS", f"D{i}", "department") for i in range(400)]},
+        on("EQUALS", "active")]}
+    assert criteria.criteria_words(many) == (
+        "department is one of 400 values ('D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7' and 392 more) and "
+        "lifecycle state is 'active'")
+    assert criteria.criteria_words({"operation": "OR", "children": [          # other operations stay apart
+        on("EQUALS", "x", "jobCode"), on("CONTAINS", "y",
+                                         "jobCode")]}) == "job code is 'x' or job code contains 'y'"
+
+
+def test_a_role_with_very_long_criteria_in_every_file(tmp_path):
+    from isc_reporter import demo
+
+    lifecycle_data = demo.sample_lifecycle_report()
+    department = {"type": "IDENTITY", "property": "attribute.department"}
+    names = [{"operation": "CONTAINS", "stringValue": f"Department number {i} of the company " * 3,
+              "key": department}
+             for i in range(400)]
+    lifecycle_data.objects.roles.append({"name": "Huge", "enabled": True, "membership": {"criteria": {
+        "operation": "AND", "children": [{"operation": "OR", "children": names}, {
+            "operation": "EQUALS", "stringValue": "active", "key": KEY}]}}})
+    result = report.analyse(lifecycle_data)
+    row = next(r for r in report.role_rows(result) if r["Role"] == "Huge")
+    assert len(row["Criteria"]) > 20000                        # "contains" is not grouped: too long
+    for extension, writer in ((".pdf", report.write_pdf), (".docx", report.write_docx),
+                              (".xlsx", report.write_xlsx),
+                              (".html", report.write_html)):
+        writer(str(tmp_path / f"huge{extension}"),
+               result)                  # a row taller than a page once stopped the PDF
+
+
+def test_a_pdf_cell_is_cut_to_fit_on_a_page():
+    from reportlab.lib.styles import ParagraphStyle
+
+    from isc_reporter import dashboard
+
+    style = ParagraphStyle("cell", fontName="Helvetica", fontSize=7, leading=8.5)
+    short = dashboard._pdf_cell("a few words\nand a second line", style, 100, 280)
+    assert short.wrap(100, 1e9)[1] < 280 and "cut here" not in short.text
+    long = dashboard._pdf_cell("word " * 5000, style, 100, 280)
+    assert 250 < long.wrap(100, 1e9)[1] <= 280                              # as much as fits, no more
+    assert long.text.endswith("[cut here: the Excel file has the whole text]")

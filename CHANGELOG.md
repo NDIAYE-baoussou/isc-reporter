@@ -5,6 +5,15 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `lifecycle` stopped while writing its PDF (`LayoutError: ... too large on page`) when a role's
+  criteria were long, such as hundreds of conditions: a row of a PDF table cannot run over two pages.
+  A cell of any PDF table that would not fit is now cut at half a page, at the end of a word, with a
+  note that the Excel file has the whole text. In Word, a row taller than a page may now break across
+  pages, instead of Word hiding what does not fit.
+- Role criteria in plain words say the values of one attribute once: *lifecycle state is 'active' or
+  'gardenLeave'*, *is neither 'inactive' nor 'terminated'*, and a long list in short: *department is
+  one of 400 values ('A', 'B'... and 392 more)*.
+
 ## [0.9.0] - 2026-12-01
 
 - `workflow-doc` (alias `workflows`): the documentation of the workflows, rebuilt from their

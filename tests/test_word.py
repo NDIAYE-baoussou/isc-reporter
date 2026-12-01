@@ -179,3 +179,15 @@ def test_the_word_reports_put_plain_words_first(tmp_path):
                     assert all(r.find(f"{W}trPr/{W}cantSplit") is not None for r in node.findall(f"{W}tr"))
         in_short = [text for text in opened if text.startswith("In short.")]
         assert len(in_short) >= chapters - 2, (name, opened)                        # but "About" and "Across"
+
+
+def test_a_row_taller_than_a_page_may_break(tmp_path):
+    document = word.Document("Report")
+    document.table(["Role", "Criteria"], [["Short", "department is 'Sales'"],
+                                          ["Long", "department is 'x' or " * 2000]],
+                   [1, 4])
+    with zipfile.ZipFile(document.save(str(tmp_path / "tall.docx"))) as package:
+        body = ElementTree.fromstring(package.read("word/document.xml")).find(f"{W}body")
+    header, short, long = body.find(f"{W}tbl").findall(f"{W}tr")
+    assert short.find(f"{W}trPr/{W}cantSplit") is not None
+    assert long.find(f"{W}trPr/{W}cantSplit") is None              # Word would hide what does not fit
