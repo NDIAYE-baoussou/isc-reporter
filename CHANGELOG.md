@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-02
+
 - `onboarding` (alias `kpi`): **KPIs for management** on the sources and applications created over a
   period (by default the last 12 months; `--months`, `--since`, `--until`), per month (`--by week`,
   `quarter` or `year`), compared with the same period before: how many were created and how many there
