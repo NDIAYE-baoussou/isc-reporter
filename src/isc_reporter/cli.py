@@ -219,6 +219,47 @@ def _sources(args) -> int:
     return 0
 
 
+def _day(value: str | None, option: str):
+    """The date of a YYYY-MM-DD option, or None."""
+    if not value:
+        return None
+    from datetime import date
+
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise UsageError(f"{option} {value!r} must look like YYYY-MM-DD") from exc
+
+
+def _onboarding(args) -> int:
+    from isc_reporter import onboarding
+
+    current, previous = onboarding.periods(args.months, _day(args.since, "--since"),
+                                           _day(args.until, "--until"))
+    log.info("Period: %s, compared with %s", current.text(), previous.text())
+    isc = _connect(args)
+    data = onboarding.fetch(isc, current, previous, args.by, access_profiles=not args.no_access_profiles)
+    for note in data.notes:
+        log.warning("%s", note)
+    result = onboarding.analyse(data)
+    base = _base(args, "onboarding")
+    for fmt in dict.fromkeys(args.format):
+        if fmt == "xlsx":
+            written = [onboarding.write_xlsx(base + ".xlsx", result, args.title or "")]
+        elif fmt == "pdf":
+            written = [onboarding.write_pdf(base + ".pdf", result, args.title or "", args.pdf_max_rows)]
+        else:
+            written = onboarding.write_csv(base, result)
+        for path in written:
+            log.info("%s: %s", fmt.upper(), path)
+    before = result.before
+    apps = (f", {len(result.apps)} application(s) ({before['Applications created']} the period before)"
+            if data.apps is not None else "")
+    log.info("Created in the period: %d source(s) (%d the period before)%s", len(result.sources),
+             before["Sources created"], apps)
+    return 0
+
+
 # -- identity profiles ---------------------------------------------------------------------
 
 
@@ -751,6 +792,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="isc-reporter",
         description="Reports and change-impact analysis for SailPoint Identity Security Cloud: search, "
                     "certification campaigns, identity attribute history, source status and capabilities, "
+                    "onboarding KPIs for management, "
                     "source documentation with data flow maps, workflow documentation with a map of their "
                     "steps, identity attribute mappings and transform "
                     "dependencies, lifecycle state maps, transform analysis with optimized drafts, leavers "
@@ -849,6 +891,28 @@ def build_parser() -> argparse.ArgumentParser:
                         "attribute sync, last aggregation or account counts")
     p.add_argument("--stale-days", type=int, default=7, metavar="DAYS",
                    help="flag the sources not aggregated for more than DAYS days (default 7)")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
+    formats(p)
+    output(p)
+
+    p = command("onboarding", _onboarding,
+                "For management: the sources and applications created over a period (by default the last "
+                "12 months), per month, compared with the same period before, and what the new ones bring: "
+                "how ISC changes the accounts of each new source (its connector, a service desk or by "
+                "hand) and what it can do (account creation, enable / disable, passwords, unlock...), "
+                "whether the new applications are in the Request Center.",
+                aliases=["kpi"])
+    when = p.add_mutually_exclusive_group()
+    when.add_argument("--months", type=int, metavar="N",
+                      help="the last N months, the current one included (default 12)")
+    when.add_argument("--since", metavar="YYYY-MM-DD",
+                      help="from this date, compared with as many days before")
+    p.add_argument("--until", metavar="YYYY-MM-DD", help="up to this date, included (default: today)")
+    p.add_argument("--by", choices=["week", "month", "quarter", "year"], default="month",
+                   help="count per week, month (default), quarter or year")
+    p.add_argument("--no-access-profiles", action="store_true",
+                   help="do not read the access profiles of the new applications (one call each)")
     p.add_argument("--title", help="report title")
     p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
     formats(p)

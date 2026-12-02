@@ -334,7 +334,7 @@ def test_roles_sheet_has_one_line_per_role_or_dimension(criteria_plan, tmp_path)
 
 def test_new_criteria_to_complete_and_roles_without_criteria():
     from isc_reporter.criteria import Objects
-    from isc_reporter.source_migration import _fit, role_rows
+    from isc_reporter.source_migration import role_rows
 
     later = Source("Later", "", ["employeeId"])                    # not created yet, no 'status'
     plan = analyse(PROFILES, TRANSFORMS, Source("HR"), later, {"id": "employeeId"},
@@ -350,17 +350,62 @@ def test_new_criteria_to_complete_and_roles_without_criteria():
                 "Uses": "HR entitlement 'Payroll'", "Impact": "Grants access of the old source.",
                 "Action": "Replace it.", "Definition": ""}
 
-    objects = Objects([role("Requested"), ROLES[3]], [], [])
-    rows = {row["Role"]: row for row in role_rows([listed("Requested"), listed("Listed")], objects,
-                                                   Source("HR", HR_ID), NEW)}
+    objects = Objects([role("Requested"), ROLES[3], ROLES[1]], [], [])
+    rows = {row["Role"]: row for row in role_rows([listed("Requested"), listed("Listed"), listed("VPN")],
+                                                   objects, Source("HR", HR_ID), NEW)}
+    vpn = rows.pop("VPN")                       # criteria that do not depend on the old source: a copy
+    assert (vpn["Criteria to update"], vpn["New criteria (JSON)"]) == ("no", vpn["Criteria (JSON)"])
+    assert vpn["New criteria note"] == "Copy of the current criteria: they do not depend on the old source."
     assert rows["Requested"]["Criteria"] == (
         "No membership criteria: the role is requested or assigned by hand.")
     assert rows["Listed"]["Criteria"] == "No criteria: a list of 1 identity."
     assert all(row["Criteria to update"] == "no" for row in rows.values())
     assert all(row["New criteria (JSON)"] == "" for row in rows.values())
-    long = {"Criteria (JSON)": "x" * 40000, "Role": "Big"}
-    assert _fit(long) == {"Criteria (JSON)": "Too long for an Excel cell (40000 characters): see roles.csv.",
-                          "Role": "Big"}
+
+
+def test_large_criteria_stay_whole_in_excel_and_csv(tmp_path):
+    import csv
+
+    from openpyxl import load_workbook
+
+    from isc_reporter.criteria import Objects
+    from isc_reporter.source_migration import write_outputs
+
+    values = [f"Department {number:03}" for number in range(400)]
+    big = role("Big", {"operation": "OR", "children": [
+        *(leaf("IDENTITY", "department", value) for value in values), leaf("ACCOUNT", "status", "A", HR_ID)]})
+    plan = analyse(PROFILES, TRANSFORMS, Source("HR"), NEW, {"id": "employeeId"},
+                   objects=Objects([big, *ROLES], SEGMENTS, SOURCES))
+    row = next(row for row in plan.roles if row["Role"] == "Big")
+    assert all(f"'{value}'" in row["Criteria"] for value in values)          # every value, in plain words
+    assert len(row["Criteria (JSON)"]) > 32767                               # more than an Excel cell
+    write_outputs(plan, str(tmp_path), pdf=False)
+
+    # the CSV: one line per role, the long criteria in their files, whole
+    lines = (tmp_path / "roles.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert len(lines) == 1 + len(plan.roles)
+    with open(tmp_path / "roles.csv", encoding="utf-8-sig", newline="") as fh:
+        listed = {r["Role"]: r for r in csv.DictReader(fh, delimiter=";")}
+    assert listed["Big"]["Criteria (JSON)"] == "file: role-criteria/big.json"
+    assert listed["Big"]["New criteria (JSON)"] == "file: role-criteria/big.new.json"
+    written = json.loads((tmp_path / "role-criteria" / "big.json").read_text(encoding="utf-8"))
+    assert written == big["membership"]["criteria"]
+    proposed = json.loads((tmp_path / "role-criteria" / "big.new.json").read_text(encoding="utf-8"))
+    assert len(proposed["children"]) == 402                                  # and status on Workday
+    assert listed["Finance"]["Depends on the old source through"] == (
+        "identity attribute 'department' | HR account attribute 'status'")    # on one line
+    assert json.loads(listed["Finance"]["Criteria (JSON)"]) == ROLES[0]["membership"]["criteria"]
+
+    # each single criterion, in role-criteria.csv as in the workbook
+    with open(tmp_path / "role-criteria.csv", encoding="utf-8-sig", newline="") as fh:
+        single = [r for r in csv.DictReader(fh, delimiter=";") if r["Role"] == "Big"]
+    assert len(single) == 401 + 402
+    book = load_workbook(tmp_path / "source-migration.xlsx")
+    sheet = book["Roles"]
+    head = [cell.value for cell in sheet[1]]
+    cells = {r[1]: dict(zip(head, r, strict=True)) for r in sheet.iter_rows(min_row=2, values_only=True)}
+    assert cells["Big"]["Criteria (JSON)"] == "file: role-criteria/big.json"
+    assert book["Role criteria"].max_row - 1 == len(plan.role_criteria)
 
 
 def test_criteria_with_the_new_source_stay_within_three_levels():

@@ -392,12 +392,12 @@ def _leaf_words(leaf: dict, names: dict[str, str]) -> str:
     return f"{_subject(leaf, names)} {verb} '{leaf.get('stringValue', '')}'"
 
 
-def _listed(values: list[str], last: str) -> str:
-    """``'a', 'b' or 'c'``; beyond :data:`LIST_LIMIT` values, how many, and the first ones between
-    brackets: ``400 values ('a', 'b'... and 392 more)``."""
+def _listed(values: list[str], last: str, limit: int | None = LIST_LIMIT) -> str:
+    """``'a', 'b' or 'c'``; beyond *limit* values (:data:`LIST_LIMIT`; None: no limit), how many, and the
+    first ones between brackets: ``400 values ('a', 'b'... and 392 more)``."""
     quoted = [f"'{value}'" for value in values]
-    if len(quoted) > LIST_LIMIT:
-        return f"{len(quoted)} values ({', '.join(quoted[:LIST_LIMIT])} and {len(quoted) - LIST_LIMIT} more)"
+    if limit is not None and len(quoted) > limit:
+        return f"{len(quoted)} values ({', '.join(quoted[:limit])} and {len(quoted) - limit} more)"
     return ", ".join(quoted[:-1]) + f" {last} {quoted[-1]}" if len(quoted) > 1 else quoted[0]
 
 
@@ -410,11 +410,12 @@ def _same(leaf, operation: str) -> str | None:
     return repr(sorted((str(k), str(v)) for k, v in leaf["key"].items()))
 
 
-def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0) -> str:
+def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0,
+                   limit: int | None = LIST_LIMIT) -> str:
     """Role or dimension criteria for a reader: ``department is 'Finance' and lifecycle state is 'active'``.
     Alternatives on one attribute are said once (``department is 'Sales' or 'Finance'``, ``lifecycle state is
     neither 'inactive' nor 'terminated'``), and a long list of them in short (``department is one of 400
-    values ('A', 'B'... and 392 more)``)."""
+    values ('A', 'B'... and 392 more)``; every value with *limit* None)."""
     names = names or {}
     if not isinstance(node, dict):
         return ""
@@ -437,7 +438,7 @@ def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0) ->
     parts = []
     for item in order:
         if not isinstance(item, str):
-            parts.append(criteria_words(item, names, depth + 1))
+            parts.append(criteria_words(item, names, depth + 1, limit))
             continue
         leaves = groups[item]
         values = [str(leaf.get("stringValue", "")) for leaf in leaves]
@@ -445,12 +446,12 @@ def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0) ->
         if len(values) == 1:
             parts.append(_leaf_words(leaves[0], names))
         elif either:
-            counted = "one of " if len(values) > LIST_LIMIT else ""
-            parts.append(f"{subject} is {counted}{_listed(values, 'or')}")
+            counted = "one of " if limit is not None and len(values) > limit else ""
+            parts.append(f"{subject} is {counted}{_listed(values, 'or', limit)}")
         elif len(values) == 2:
             parts.append(f"{subject} is neither '{values[0]}' nor '{values[1]}'")
         else:
-            parts.append(f"{subject} is none of {_listed(values, 'and')}")
+            parts.append(f"{subject} is none of {_listed(values, 'and', limit)}")
     parts = [part for part in parts if part]
     joined = (" or " if either else " and ").join(parts)
     return f"({joined})" if depth and len(parts) > 1 else joined

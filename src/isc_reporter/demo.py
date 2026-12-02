@@ -773,6 +773,65 @@ def sample_sources(now: datetime):
     return SourceData(sources, data, clusters, {"Badge System": "ServiceNow"}, now=now, origin="demo")
 
 
+def sample_onboarding(now: datetime):
+    """``(sources, applications)`` for the onboarding report: those of the fictional tenant, created over
+    two years, and the ones onboarded in the last year (Okta, Entra ID, ServiceNow, Workday...), one of them
+    in error, one provisioned by service desk tickets, one by hand."""
+    from isc_reporter.source_status import SourceData
+
+    status = sample_sources(now)
+
+    def day(age: int) -> str:
+        return (now - timedelta(days=age)).isoformat()
+
+    def source(name, connector, connection, features, age, owner, state="SOURCE_STATE_HEALTHY",
+               authoritative=False):
+        return {"id": name, "name": name, "type": connector, "connectorName": connector,
+                "connectionType": connection, "features": features, "authoritative": authoritative,
+                "healthy": state == "SOURCE_STATE_HEALTHY", "status": state,
+                "owner": {"type": "IDENTITY", "id": owner, "name": owner}, "created": day(age)}
+
+    def app(name, account_source, owner, profiles, age, center=True):
+        return {"id": "app-" + name.lower().replace(" ", "-"), "name": name, "description": "",
+                "enabled": True, "appCenterEnabled": center, "provisionRequestEnabled": center,
+                "created": day(age), "accountSource": {"type": "SOURCE", "id": account_source,
+                                                       "name": account_source},
+                "owner": {"type": "IDENTITY", "id": owner, "name": owner}, "accessProfileCount": profiles}
+
+    full = ["PROVISIONING", "SYNC_PROVISIONING", "ENABLE", "PASSWORD", "UNLOCK", "GROUP_PROVISIONING"]
+    ages = {"HR System": 700, "Active Directory": 690, "Legacy Finance": 650, "SAP": 420, "Salesforce": 300,
+            "Badge System": 200, "Contractor Register": 120}
+    sources = [{**s, "created": day(ages[s["name"]])} for s in status.sources] + [
+        source("Okta", "Okta", "direct", [*full, "AUTHENTICATE"], 330, "Alex Admin"),
+        source("Oracle EBS", "Oracle E-Business Suite", "direct", ["PROVISIONING", "ENABLE", "PASSWORD"], 270,
+               "Grace Rossi"),
+        source("Jira", "Atlassian Cloud", "direct", ["PROVISIONING", "ENABLE", "ACCOUNT_ONLY_REQUEST"], 240,
+               "Omar Haddad"),
+        source("Payroll Export", "Delimited File", "file", ["NO_RANDOM_ACCESS"], 230, "Paula Nowak"),
+        source("GitHub", "GitHub", "direct", ["PROVISIONING", "GROUP_PROVISIONING"], 150, "Omar Haddad",
+               "SOURCE_STATE_ERROR_SOURCE"),
+        source("Entra ID", "Microsoft Entra ID", "direct", [*full, "AUTHENTICATE"], 95, "Alex Admin"),
+        source("Workday", "Workday", "direct", ["NO_RANDOM_ACCESS"], 60, "Morgan Lee", authoritative=True),
+        source("Expense App", "Web Services", "direct", ["PROVISIONING", "ENABLE"], 40, "Grace Rossi"),
+        source("ServiceNow", "ServiceNow", "direct", ["PROVISIONING", "ENABLE", "GROUP_PROVISIONING"], 25,
+               "Ines Silva"),
+        source("Door Access", "JDBC", "direct", ["NO_RANDOM_ACCESS"], 10, "Ines Silva"),
+    ]
+    desks = {**status.service_desks, "Door Access": "ServiceNow"}
+    app_ages = {"app-ad": 680, "app-hr": 690, "app-legacy": 640, "app-sf": 290, "app-sap": 410}
+    apps = [{**a, "created": day(app_ages[a["id"]])} for a in sample_applications()] + [
+        app("Okta", "Okta", "Alex Admin", 2, 320),
+        app("Oracle Financials", "Oracle EBS", "Grace Rossi", 3, 260),
+        app("Jira", "Jira", "Omar Haddad", 2, 235), app("GitHub", "GitHub", "Omar Haddad", 4, 140),
+        app("Microsoft 365", "Entra ID", "Alex Admin", 5, 90),
+        app("Expenses", "Expense App", "Grace Rossi", 1, 35, center=False),
+        app("ServiceNow", "ServiceNow", "Ines Silva", 2, 20),
+    ]
+    data = SourceData(sources, clusters=status.clusters, service_desks=desks, quick=True, now=now,
+                      origin="demo")
+    return data, apps
+
+
 def sample_transform_analysis() -> tuple[list[dict], dict[str, dict], list[dict]]:
     """The demo profiles, transforms and policies, with what a tenant collects over the years:
     duplicates, a transform that only calls another one, a lookup without default, nested and
@@ -1273,6 +1332,7 @@ def run(folder: str) -> list[str]:
         leavers,
         lifecycle_report,
         mappings_html,
+        onboarding,
         report_writers,
         reporting,
         role_impact,
@@ -1387,6 +1447,12 @@ def run(folder: str) -> list[str]:
     out += [report_writers.write_xlsx(listed, base + ".xlsx"),
             report_writers.write_pdf(listed, base + ".pdf"),
             *report_writers.write_csv(listed, base + ".csv")]
+    sources, apps = sample_onboarding(now)
+    current, previous = onboarding.periods(today=now.date())
+    onboarded = onboarding.analyse(onboarding.OnboardingData(sources, apps, current, previous))
+    base = os.path.join(folder, "onboarding")
+    out += [onboarding.write_xlsx(base + ".xlsx", onboarded), onboarding.write_pdf(base + ".pdf", onboarded),
+            *onboarding.write_csv(base, onboarded)]
     taken = snapshot.write(sample_snapshot(), os.path.join(folder, "snapshot"), now=now)
     out.append(os.path.join(taken.folder, snapshot.MANIFEST))
     return out

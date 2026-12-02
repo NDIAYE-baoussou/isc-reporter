@@ -415,7 +415,7 @@ def steps(plan: Plan) -> list[str]:
         "Rewrite the role criteria and the provisioning policy fields that read the old source; check those "
         "that use impacted identity attributes (role membership is recomputed at the next identity refresh). "
         "The Roles sheet (and roles.csv) gives the criteria of each role in JSON, and new criteria to "
-        "review and complete; Role criteria lists each single criterion.",
+        "review and complete; Role criteria (and role-criteria.csv) lists each single criterion.",
         "Point the workflows and connector rules that name the old source to the new one.",
         "Correlate the accounts of the new source to the existing identities, then run an identity refresh.",
         "Compare identity attribute values before and after on a sample of identities.",
@@ -454,14 +454,17 @@ READ_ME = [
               "CONTAINS, STARTS_WITH, ENDS_WITH...), key (type IDENTITY, ACCOUNT or ENTITLEMENT, property "
               "attribute.<name>, sourceId for an account attribute or an entitlement), stringValue, "
               "children; three levels at most: an operation, the operations under it, then single "
-              "criteria. Also in roles.csv; an Excel cell holds 32,767 characters, longer criteria are in "
-              "roles.csv only."),
+              "criteria. Criteria longer than a cell holds (32,000 characters) are in "
+              "role-criteria/<Role ID>.json (.new.json for the new ones), the cell giving that file. "
+              "Also in roles.csv, one line per role (the lines of a cell joined by ' | '): Excel opens it "
+              "as it is."),
     ("Role criteria", "One line per single criterion of the roles and dimensions of the Roles sheet: its "
                       "source, attribute, operation and value, whether it is on the old source, and where it "
                       "is ('Within': the operations above it from the top; OR › AND 2 is in the second "
                       "group, an AND, of an OR). The current criteria, and the new ones when they differ "
-                      "('Version'), to filter them by source, attribute or value. For reading: the new "
-                      "criteria are edited in the Roles sheet or roles.csv."),
+                      "('Version'), to filter them by source, attribute or value. Also in "
+                      "role-criteria.csv. For reading: the new criteria are edited in the Roles sheet or "
+                      "roles.csv."),
     ("Profiles", "Impacted identity profiles and what to do with each."),
     ("Identity attributes", "The identity attributes computed from the old source, directly or from another "
                             "impacted attribute, and the objects that use them: their values may change."),
@@ -503,8 +506,6 @@ ROLE_COLUMNS = ["Severity", "Role", "Type", "Enabled", "Criteria to update",
 #: from it, or the role is listed for something else (its access profiles or entitlements).
 UPDATE, CHECK, KEEP = "yes", "check", "no"
 UPDATE_FILLS = {UPDATE: "F8CBAD", CHECK: "FFE699"}
-#: The most characters an Excel cell holds.
-EXCEL_CELL = 32767
 
 
 def role_rows(rows: list[dict], objects, old: Source, new: Source, attributes: dict[str, dict] | None = None,
@@ -544,7 +545,7 @@ def role_rows(rows: list[dict], objects, old: Source, new: Source, attributes: d
                     "Depends on the old source through": "\n".join(entry["uses"]),
                     "Where": "\n".join(entry["where"]), "Impact": "\n".join(entry["impacts"]),
                     "Action": "\n".join(entry["actions"]),
-                    "Criteria": (criteria.criteria_words(node, names) if node
+                    "Criteria": (criteria.criteria_words(node, names, limit=None) if node
                                  else _no_criteria(holder, key[0])),
                     "Definition": criteria.criteria_text(node, names) if node else "",
                     "Role ID": role_id, "Dimension ID": dimension_id,
@@ -612,9 +613,9 @@ def _placed(node, within: tuple[str, ...] = (), position: int = 0):
 def role_tables(plan: Plan) -> list[dashboard.Table]:
     """The Roles and Role criteria sheets."""
     return [
-        dashboard.Table("Roles", [_fit(row) for row in plan.roles],
+        dashboard.Table("Roles", role_cells(plan.roles)[0],
                         wide=WIDE | {"Depends on the old source through", "Criteria", "New criteria note"},
-                        mono={"Criteria (JSON)", "New criteria (JSON)"},
+                        code={"Criteria (JSON)", "New criteria (JSON)"},
                         fills={"Severity": SEVERITY_FILLS, "Criteria to update": UPDATE_FILLS}),
         dashboard.Table("Role criteria", plan.role_criteria,
                         fills={"Criteria to update": UPDATE_FILLS, "On the old source": {"yes": "F8CBAD"},
@@ -650,7 +651,7 @@ def _new_criteria(node, old: Source, new: Source, attributes: dict[str, dict],
                             and criteria._lookup(impacted, criteria.key_attribute(leaf["key"])) is not None
                             for leaf in found)
         if not uses_impacted:
-            return KEEP, "", None
+            return KEEP, "Copy of the current criteria: they do not depend on the old source.", current
         return CHECK, (f"Copy of the current criteria: add the values {new.name} gives, if they differ from "
                        "those of today."), current
     lowered = {name.lower(): info for name, info in attributes.items()}
@@ -683,11 +684,48 @@ def _new_criteria(node, old: Source, new: Source, attributes: dict[str, dict],
     return UPDATE, f"Proposed: {met}.", proposal
 
 
-def _fit(row: dict) -> dict:
-    """*row* for the workbook: a text longer than an Excel cell is replaced by where to find it."""
-    return {column: (f"Too long for an Excel cell ({len(value)} characters): see roles.csv."
-                     if isinstance(value, str) and len(value) > EXCEL_CELL else value)
-            for column, value in row.items()}
+#: The most characters written in a cell of Excel (32,767 at most) or of the CSV files.
+CELL_LIMIT = 32000
+#: The folder, next to the workbook, of the criteria too long for a cell.
+CRITERIA_FOLDER = "role-criteria"
+
+
+def role_cells(rows: list[dict]) -> tuple[list[dict], dict[str, str]]:
+    """The Roles rows as the cells of Excel and of the CSV files hold them, and the files of what does not
+    fit: criteria in JSON longer than :data:`CELL_LIMIT` go to ``role-criteria/<role id>.json`` (``.new.json``
+    for the new ones), the cell giving that file (``file: role-criteria/....json``); another text that long is
+    cut, with how long it was."""
+    out, files, used = [], {}, set()
+    for row in rows:
+        cells = dict(row)
+        stem = _file_stem(row, used)
+        for column, suffix in (("Criteria (JSON)", ".json"), ("New criteria (JSON)", ".new.json")):
+            if len(row[column]) > CELL_LIMIT:
+                name = f"{CRITERIA_FOLDER}/{stem}{suffix}"
+                files[name] = json.dumps(json.loads(row[column]), ensure_ascii=False, indent=2)
+                cells[column] = f"file: {name}"
+        for column, value in cells.items():
+            if isinstance(value, str) and len(value) > CELL_LIMIT:
+                cut = f" ... [cut: {len(value)} characters, too long for a cell]"
+                cells[column] = value[:CELL_LIMIT - len(cut)] + cut
+        out.append(cells)
+    return out, files
+
+
+def _file_stem(row: dict, used: set[str]) -> str:
+    """The name of the criteria files of a role or dimension: its ids, or its name, unique."""
+    base = "-".join(part for part in (row["Role ID"], row["Dimension ID"]) if part) or row["Role"]
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("_.") or "role"
+    candidate, number = stem, 2
+    while candidate.lower() in used:
+        candidate, number = f"{stem}-{number}", number + 1
+    used.add(candidate.lower())
+    return candidate
+
+
+def _one_line(value):
+    """A CSV value on one line: the lines of a cell joined by " | ", for any tool to read the file."""
+    return " | ".join(value.splitlines()) if isinstance(value, str) else value
 
 
 def overview_rows(plan: Plan) -> list[dict]:
@@ -859,8 +897,16 @@ def write_outputs(plan: Plan, folder: str, pdf: bool = True) -> str:
                 [[a, i["new_attribute"], i["status"]] for a, i in sorted(plan.attributes.items())],
                 delimiter=";")
     if plan.roles:
+        cells, files = role_cells(plan.roles)
+        for name, content in files.items():
+            target = os.path.join(folder, *name.split("/"))
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(content + "\n")
         write_table(os.path.join(folder, "roles.csv"), ROLE_COLUMNS,
-                    [[row[c] for c in ROLE_COLUMNS] for row in plan.roles], delimiter=";")
+                    [[_one_line(row[c]) for c in ROLE_COLUMNS] for row in cells], delimiter=";")
+        write_table(os.path.join(folder, "role-criteria.csv"), CRITERIA_COLUMNS,
+                    [[row[c] for c in CRITERIA_COLUMNS] for row in plan.role_criteria], delimiter=";")
     report = build_dashboard(plan)
     path = dashboard.write_xlsx(report, os.path.join(folder, "source-migration.xlsx"))
     if pdf:

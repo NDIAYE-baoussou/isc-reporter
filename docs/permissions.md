@@ -28,6 +28,7 @@ next to the `:read` one shown here.
 | `campaigns` | `ORG_ADMIN`, `CERT_ADMIN` (also `REPORT_ADMIN` with `--no-summaries` and without `--items`) | `idn:campaign:read`, `idn:campaign-filter:manage` (see below) |
 | `changes` | the user levels of `search` (identity history lists none) | `sp:search:read`, `idn:identity-history:read` |
 | `sources` | `ORG_ADMIN` | `idn:sources:read`, `idn:provisioning-policy:read`, `idn:attr-sync-source-config:read`, `idn:task-management:read`, `idn:accounts:read`, `idn:remote-client:read` (clusters), `idn:service-desk-integration:read` |
+| `onboarding` | `ORG_ADMIN` | `idn:sources:read`, `idn:remote-client:read` (clusters), `idn:service-desk-integration:read`, `idn:app-roles:read`; the access profiles of the new applications need `idn:app-roles:manage`: without it, they are left out and the report is still written |
 | `sources --quick` | `ORG_ADMIN` (also `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, without the clusters and service desk integrations) | `idn:sources:read`, `idn:remote-client:read`, `idn:service-desk-integration:read` |
 | `mappings` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:provisioning-policy:read`, `idn:identity-profile-lifecycle-state:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
 | `mappings --from` | no tenant access (reads exported JSON) | none |
@@ -144,7 +145,7 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
 | `GET /identity-profiles/v1` | `mappings`, `attribute`, `transforms`, `migration`, `leavers`, `externals`, `workflow-doc`, `snapshot` | `idn:identity-profile:read` | `ORG_ADMIN`, `API` |
 | `GET /transforms/v1` | `mappings`, `attribute`, `transforms`, `migration`, `snapshot` | `idn:transform:read` | `ORG_ADMIN` |
 | `GET /identity-attributes/v1` | `mappings`, `attribute`, `migration`, `workflow-doc`, `snapshot` | `idn:identity-profile-attribute:read` | not stated |
-| `GET /sources/v1` | `mappings`, `attribute`, `transforms`, `migration`, `analyze-before-sync`, `leavers`, `externals`, `workflow-doc`, `snapshot`, `sources` | `idn:sources:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `ROLE_SUBADMIN` |
+| `GET /sources/v1` | `mappings`, `attribute`, `transforms`, `migration`, `analyze-before-sync`, `leavers`, `externals`, `workflow-doc`, `snapshot`, `sources`, `onboarding` | `idn:sources:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `ROLE_SUBADMIN` |
 | `GET /sources/v1/{sourceId}/schemas` | `migration`, `snapshot` | `idn:source-schema:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN` |
 | `GET /sources/v1/{sourceId}/provisioning-policies` | `mappings`, `attribute`, `transforms`, `migration`, `analyze-before-sync`, `snapshot`, `sources` | `idn:provisioning-policy:read` | `ORG_ADMIN` |
 | `GET /identity-profiles/v1/{identity-profile-id}/lifecycle-states` | `leavers`, `attribute` (`cloudLifecycleState`), `externals`, `mappings`, `migration`, `workflow-doc`, `snapshot` | `idn:identity-profile-lifecycle-state:read` | `ORG_ADMIN` |
@@ -161,8 +162,8 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
 | `GET /form-definitions/v1` | `workflow-doc` | `sp:forms:read` | `ORG_ADMIN` |
 | `GET /sod-policies/v1` | `migration`, `snapshot` | `idn:sod-policy:read` | `ORG_ADMIN`, `SOD_POLICY_ADMIN` |
 | `GET /workgroups/v1` | `workflow-doc`, `snapshot` | `idn:workgroup:read` | `ORG_ADMIN` |
-| `GET /source-apps/v1/all` | `applications` | `idn:app-roles:read` | `ORG_ADMIN` |
-| `GET /source-apps/v1/{id}/access-profiles` | `applications` (when access profile fields are chosen, or with `--expand access-profiles`) | `idn:app-roles:manage` | not stated |
+| `GET /source-apps/v1/all` | `applications`, `onboarding` | `idn:app-roles:read` | `ORG_ADMIN` |
+| `GET /source-apps/v1/{id}/access-profiles` | `applications` (when access profile fields are chosen, or with `--expand access-profiles`), `onboarding` (the new applications) | `idn:app-roles:manage` | not stated |
 | `GET /password-policies/v1` | `migration`, `snapshot` | `idn:password-policy:read` | not stated |
 | `GET /accounts/v1` | `analyze-before-sync`, `externals`, `role-impact` (account criteria), `sources` (counts only, with `count=true`) | `idn:accounts:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `HELPDESK` |
 | `GET /non-employee-sources/v1` | `externals` | `idn:nelm:read` | `ORG_ADMIN` |
@@ -170,8 +171,8 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
 | `GET /sources/v1/{sourceId}/schedules` | `sources` | `idn:sources:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN` |
 | `GET /sources/v1/{id}/attribute-sync-config` | `sources` (sources that can provision) | `idn:attr-sync-source-config:read` (experimental API) | `ORG_ADMIN`, `HELPDESK` |
 | `GET /task-status/v1` | `sources` (last account aggregation) | `idn:task-management:read` | `ORG_ADMIN`, `HELPDESK`, `CERT_ADMIN`, `REPORT_ADMIN`, `ROLE_ADMIN`, `ROLE_SUBADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN` |
-| `GET /managed-clusters/v1` | `sources` | `idn:remote-client:read` | `ORG_ADMIN` |
-| `GET /service-desk-integrations/v1` | `sources` | `idn:service-desk-integration:read` | `ORG_ADMIN` |
+| `GET /managed-clusters/v1` | `sources`, `onboarding` | `idn:remote-client:read` | `ORG_ADMIN` |
+| `GET /service-desk-integrations/v1` | `sources`, `onboarding` | `idn:service-desk-integration:read` | `ORG_ADMIN` |
 
 ## Load on the tenant
 

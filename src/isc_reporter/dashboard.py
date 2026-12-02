@@ -44,6 +44,7 @@ class Table:
     text_colours: dict = field(default_factory=dict)  # column -> {starts with: green/red/grey}
     fills: dict = field(default_factory=dict)          # column -> {exact value: background hex}
     mono: set = field(default_factory=set)       # monospaced text (drawn trees)
+    code: set = field(default_factory=set)       # monospaced text on one line (JSON): read in the formula bar
     outline: str = ""                            # column holding each row's level: rows fold below it
 
 
@@ -138,6 +139,7 @@ def _formats(book) -> dict:
         "percent": book.add_format({"num_format": "0%", "valign": "top"}),
         "wrap": book.add_format({"text_wrap": True, "valign": "top"}),
         "mono": book.add_format({"text_wrap": True, "valign": "top", "font_name": "Consolas"}),
+        "code": book.add_format({"valign": "top", "font_name": "Consolas"}),
         "top": book.add_format({"valign": "top"}),
         "bold": book.add_format({"bold": True}),
         "red": book.add_format({"font_color": "#C62828", "bold": True}),
@@ -181,6 +183,19 @@ def _dashboard_sheet(book, sheet, chart_data, dashboard: Dashboard, fmt) -> None
     chart_data.set_column(1, 4, 12)
 
 
+#: Up to this count, the axis of a bar chart goes one by one.
+SMALL_COUNT = 10
+
+
+def _largest(chart: Chart) -> float:
+    """The longest bar of a bar chart: the largest value, or the largest total of a stacked one."""
+    if chart.kind == "stacked":
+        return max((sum(values[i] or 0 for _, values,
+                        _ in chart.series) for i in range(len(chart.categories))),
+                   default=0)
+    return max((value or 0 for _, values, _ in chart.series for value in values), default=0)
+
+
 def _chart(book, dashboard: Dashboard, chart: Chart, sheet_name: str, first: int, last: int):
     categories = [sheet_name, first, 0, last, 0]
     if chart.kind == "doughnut":
@@ -207,6 +222,8 @@ def _chart(book, dashboard: Dashboard, chart: Chart, sheet_name: str, first: int
                 "major_gridlines": {"visible": True, "line": {"color": "#ECEFF1"}}}
         if chart.percent:
             axis["max"] = 1
+        elif _largest(chart) <= SMALL_COUNT:
+            axis["major_unit"] = 1                       # counts: no 0.5 on the axis
         xl.set_x_axis(axis)
         xl.set_legend({"position": "bottom"} if len(chart.series) > 1 else {"none": True})
     xl.set_title({"name": chart.title, "name_font": {"size": 11, "color": "#" + DARK}})
@@ -234,6 +251,8 @@ def _table(book, sheet, table: Table, fmt, name: str) -> None:
     for index, header in enumerate(headers):
         if header in table.mono:
             width, cell_format = 60, fmt["mono"]
+        elif header in table.code:
+            width, cell_format = 60, fmt["code"]
         else:
             width = 45 if header in table.wide else max(10, min(30, len(header) + 4))
             cell_format = fmt["percent"] if header in table.percent else \
@@ -519,6 +538,9 @@ def _pdf_chart(dashboard: Dashboard, chart: Chart, width: float):
     if chart.percent:
         bars.valueAxis.valueMax = 1
         bars.valueAxis.labelTextFormat = lambda v: f"{v:.0%}"
+    elif _largest(chart) <= SMALL_COUNT:                   # counts: no 0.5 on the axis
+        bars.valueAxis.valueMax = max(1, _largest(chart))
+        bars.valueAxis.valueStep = 1
     bars.valueAxis.labels.fontSize = 7
     bars.valueAxis.visibleGrid = True
     bars.valueAxis.gridStrokeColor = colors.HexColor("#ECEFF1")

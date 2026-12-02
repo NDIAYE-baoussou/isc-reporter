@@ -5,6 +5,21 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `onboarding` (alias `kpi`): **KPIs for management** on the sources and applications created over a
+  period (by default the last 12 months; `--months`, `--since`, `--until`), per month (`--by week`,
+  `quarter` or `year`), compared with the same period before: how many were created and how many there
+  are, how many new sources ISC provisions automatically, those in error, the new applications in the
+  Request Center, and what the new sources can do (account creation, enable / disable, passwords,
+  unlock...) from their features, in a dashboard workbook, a PDF and CSV files.
+- The bar charts of the reports count one by one when their values are small (no 0.5 on the axis).
+- `migration`: the role criteria open whole and in place in Excel. `roles.csv` has one line per role
+  (the lines of a cell joined by ` | `), which Excel and import tools read as is; criteria longer than a
+  cell (32,000 characters) go to `role-criteria/<Role ID>.json` (`.new.json` for the new ones) instead
+  of being cut, the cell giving the file; the JSON of the *Roles* sheet is on one line (no more rows too
+  tall to show it); `role-criteria.csv` lists each single criterion. The criteria in plain words give
+  every value, and the new criteria of a role that does not depend on the old source are a copy of its
+  criteria, to change them all the same.
+
 ## [0.10.2] - 2026-12-02
 
 - `migration`: the *Roles* sheet and `roles.csv` **prepare the update of the role criteria**: whether
