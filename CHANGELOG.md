@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
 - `onboarding` (`kpi`) speaks to management in **applications and environments** instead of sources:
   the environment is read at the end of the source name (`Cegid - QAL` is the QAL environment of
   Cegid; `Cegid User`, with no environment and starting with Cegid, its production). An application is

@@ -1,3 +1,3 @@
 """isc-reporter: reports and analysis for SailPoint Identity Security Cloud."""
 
-__version__ = "0.11.0"
+__version__ = "0.12.0"
