@@ -513,6 +513,7 @@ def _pdf_chart(dashboard: Dashboard, chart: Chart, width: float):
         legend = Legend()
         legend.x, legend.y = 160, height - 40
         legend.fontSize, legend.dy, legend.deltay = 8, 7, 14
+        legend.columnMaximum = 9                  # one column: a second one runs past the chart
         legend.colorNamePairs = [(colors.HexColor("#" + colour_for(dashboard, c, i)),
                                   f"{c}: {v} ({v / total:.0%})")
                                  for i, (c, v) in enumerate(zip(chart.categories, values, strict=True))]

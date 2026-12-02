@@ -776,7 +776,9 @@ def sample_sources(now: datetime):
 def sample_onboarding(now: datetime):
     """``(sources, applications)`` for the onboarding report: those of the fictional tenant, created over
     two years, and the ones onboarded in the last year (Okta, Entra ID, ServiceNow, Workday...), one of them
-    in error, one provisioned by service desk tickets, one by hand."""
+    in error, one provisioned by service desk tickets, one by hand. Some have test environments, named
+    `` - QAL`` or `` - DEV``: Cegid, whose production is Cegid User, connected after its QAL; a QAL added
+    to SAP; Coupa, only in QAL."""
     from isc_reporter.source_status import SourceData
 
     status = sample_sources(now)
@@ -816,6 +818,17 @@ def sample_onboarding(now: datetime):
         source("ServiceNow", "ServiceNow", "direct", ["PROVISIONING", "ENABLE", "GROUP_PROVISIONING"], 25,
                "Ines Silva"),
         source("Door Access", "JDBC", "direct", ["NO_RANDOM_ACCESS"], 10, "Ines Silva"),
+        source("Okta - DEV", "Okta", "direct", full, 400, "Alex Admin"),
+        source("Cegid - QAL", "Web Services", "direct", ["PROVISIONING", "ENABLE", "PASSWORD"], 200,
+               "Paula Nowak"),
+        source("Cegid User", "Web Services", "direct", ["PROVISIONING", "ENABLE", "PASSWORD"], 75,
+               "Paula Nowak"),
+        source("SAP - QAL", "SAP", "direct", ["PROVISIONING", "ENABLE", "PASSWORD", "UNLOCK"], 100,
+               "Grace Rossi"),
+        source("ServiceNow - QAL", "ServiceNow", "direct", ["PROVISIONING", "ENABLE", "GROUP_PROVISIONING"],
+               45,
+               "Ines Silva"),
+        source("Coupa - QAL", "Web Services", "direct", ["PROVISIONING", "ENABLE"], 15, "Grace Rossi"),
     ]
     desks = {**status.service_desks, "Door Access": "ServiceNow"}
     app_ages = {"app-ad": 680, "app-hr": 690, "app-legacy": 640, "app-sf": 290, "app-sap": 410}
@@ -826,6 +839,7 @@ def sample_onboarding(now: datetime):
         app("Microsoft 365", "Entra ID", "Alex Admin", 5, 90),
         app("Expenses", "Expense App", "Grace Rossi", 1, 35, center=False),
         app("ServiceNow", "ServiceNow", "Ines Silva", 2, 20),
+        app("Cegid Payroll", "Cegid User", "Paula Nowak", 2, 70),
     ]
     data = SourceData(sources, clusters=status.clusters, service_desks=desks, quick=True, now=now,
                       origin="demo")

@@ -28,7 +28,7 @@ next to the `:read` one shown here.
 | `campaigns` | `ORG_ADMIN`, `CERT_ADMIN` (also `REPORT_ADMIN` with `--no-summaries` and without `--items`) | `idn:campaign:read`, `idn:campaign-filter:manage` (see below) |
 | `changes` | the user levels of `search` (identity history lists none) | `sp:search:read`, `idn:identity-history:read` |
 | `sources` | `ORG_ADMIN` | `idn:sources:read`, `idn:provisioning-policy:read`, `idn:attr-sync-source-config:read`, `idn:task-management:read`, `idn:accounts:read`, `idn:remote-client:read` (clusters), `idn:service-desk-integration:read` |
-| `onboarding` | `ORG_ADMIN` | `idn:sources:read`, `idn:remote-client:read` (clusters), `idn:service-desk-integration:read`, `idn:app-roles:read`; the access profiles of the new applications need `idn:app-roles:manage`: without it, they are left out and the report is still written |
+| `onboarding` | `ORG_ADMIN` | `idn:sources:read`, `idn:remote-client:read` (clusters), `idn:service-desk-integration:read`, `idn:app-roles:read`; the access profiles of the applications onboarded need `idn:app-roles:manage`: without it, they are left out and the report is still written |
 | `sources --quick` | `ORG_ADMIN` (also `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, without the clusters and service desk integrations) | `idn:sources:read`, `idn:remote-client:read`, `idn:service-desk-integration:read` |
 | `mappings` | `ORG_ADMIN` | `idn:identity-profile:read`, `idn:transform:read`, `idn:identity-profile-attribute:read`, `idn:sources:read`, `idn:provisioning-policy:read`, `idn:identity-profile-lifecycle-state:read`, and `sp:search:read` for the names of the access profiles granted by lifecycle states |
 | `mappings --from` | no tenant access (reads exported JSON) | none |
@@ -163,7 +163,7 @@ at the first refusal (HTTP 401 or 403), with nothing else deleted.
 | `GET /sod-policies/v1` | `migration`, `snapshot` | `idn:sod-policy:read` | `ORG_ADMIN`, `SOD_POLICY_ADMIN` |
 | `GET /workgroups/v1` | `workflow-doc`, `snapshot` | `idn:workgroup:read` | `ORG_ADMIN` |
 | `GET /source-apps/v1/all` | `applications`, `onboarding` | `idn:app-roles:read` | `ORG_ADMIN` |
-| `GET /source-apps/v1/{id}/access-profiles` | `applications` (when access profile fields are chosen, or with `--expand access-profiles`), `onboarding` (the new applications) | `idn:app-roles:manage` | not stated |
+| `GET /source-apps/v1/{id}/access-profiles` | `applications` (when access profile fields are chosen, or with `--expand access-profiles`), `onboarding` (the applications created in the period or on a source created in the period) | `idn:app-roles:manage` | not stated |
 | `GET /password-policies/v1` | `migration`, `snapshot` | `idn:password-policy:read` | not stated |
 | `GET /accounts/v1` | `analyze-before-sync`, `externals`, `role-impact` (account criteria), `sources` (counts only, with `count=true`) | `idn:accounts:read` | `ORG_ADMIN`, `SOURCE_ADMIN`, `SOURCE_SUBADMIN`, `HELPDESK` |
 | `GET /non-employee-sources/v1` | `externals` | `idn:nelm:read` | `ORG_ADMIN` |

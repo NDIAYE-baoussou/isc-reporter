@@ -51,7 +51,7 @@ have reviewed.
 | `campaigns` | Certification campaign dashboard: progress, approved / revoked / pending decisions by access type, reviewer workload, overdue certifications, and every reviewed item for audit evidence. | xlsx, pdf | Beta |
 | `changes` | Identity attribute changes **with old and new values** over a period (e.g. department and manager changes of the last 30 days), which ISC search cannot show. | xlsx, pdf, csv | Beta |
 | `sources` | Status and capabilities of every source: health and virtual appliance cluster, **how ISC provisions it** (its connector, a service desk integration or manual work items), features (provisioning, enable / disable, passwords, unlock...), provisioning policies, account correlation, attribute synchronization, aggregation schedule and last aggregation, accounts and uncorrelated accounts, with checks. | xlsx, pdf, csv | Experimental |
-| `onboarding` | **For management**: the sources and applications **created over a period** (by default the last 12 months), per month (or week, quarter, year), **compared with the same period before**, and what the new ones bring: how ISC changes the accounts of each new source (its connector, a service desk or by hand) and what it can do (account creation, enable / disable, passwords, unlock...), whether the new applications are in the Request Center. Alias `kpi`. | xlsx, pdf, csv | Experimental |
+| `onboarding` | **For management**: the **applications onboarded over a period** (their production connected; by default the last 12 months), per month (or week, quarter, year), **compared with the same period before**, those in progress (test environments only) and the environments connected, read from the source names (`Cegid - QAL` is the QAL environment of Cegid), and what ISC does for them: how it manages their accounts (automatically, by service desk tickets or by hand), what it does (account creation, enable / disable, passwords...), whether users can request them. Alias `kpi`. | xlsx, pdf, csv | Experimental |
 | `source-doc` | Documentation of the sources: what each one is and how it is connected, its account schema (what reads and writes each attribute), **the identity attributes it feeds and what ISC writes to it** (each provisioning policy field in plain words, with where its value comes from), correlation, what the lifecycle states do to its accounts, its access profiles, and **everything that depends on it**; a **map of all the sources** (who creates and feeds the identities, where ISC writes) and the **data flow of each source**; with checks. | xlsx, pdf, docx (Word), interactive html | Experimental |
 | `workflow-doc` | Documentation of the workflows: what starts each one (its event and filter, schedule or API call, in words), **a flow map of its steps** from the trigger to the end, each step in plain words with its inputs (`$.getIdentity.attributes.department` reads *attributes.department of step 'Get Identity'*), the data it reads, **what it changes or sends** (accounts, access, emails, calls to other systems, forms), **the objects it names and whether they exist**, its recent runs; a **map of all the workflows** (what starts them, what they act on); with checks. Secrets are never shown. | xlsx, pdf, docx (Word), interactive html | Experimental |
 | `doc` | **All the configuration in one interactive page, for the engineers**: sources, identity attribute mappings and transforms, lifecycle states and roles, workflows, each in a tab; an overview with every point to check; **one search across everything**; links from one area to another (a workflow that names a source opens it), and Back. One HTML file that works offline. | interactive html | Experimental |
@@ -290,29 +290,59 @@ isc-reporter onboarding                                  # the last 12 months, p
 isc-reporter kpi --months 6 --by week
 isc-reporter kpi --since 2026-01-01 --until 2026-03-31 --by month --title "Q1 onboarding"
 isc-reporter kpi --by quarter --format pdf
+isc-reporter kpi --mapping applications.csv              # sources named otherwise
 ```
 
-The sources and applications created over the period, compared with the same period before: by
+Management knows **applications**, not sources: the report counts applications and their
+**environments**. ISC connects to each environment of an application through a source, and the
+environment is at the end of its name:
+
+| Name in ISC | Application | Environment |
+|---|---|---|
+| `Cegid - QAL` | Cegid | QAL |
+| `Cegid - DEV` | Cegid | DEV |
+| `Cegid User` | Cegid | Production: no ` - <environment>` at the end, and its name starts with Cegid |
+| `SAP` / `SAP - QAL` | SAP | Production / QAL |
+| `SAP Concur` | SAP Concur | Production (a production named exactly `SAP` exists) |
+
+A name ending with `- PROD`, `- PRD` or `- Production` is a production too. An application is
+**onboarded** when its production is connected (the day of its first production source), **in
+progress** while only its test environments are. The period is compared with the same one before: by
 default the last 12 months, the current one included, compared with the same days twelve months
-earlier; with `--since`, compared with as many days just before. The dashboard shows the sources and
-applications created (and the change), how many there are today, how many new sources ISC
-provisions automatically, the new sources in error and the new applications in the Request Center,
-with charts: what was created each month (`--by week`, `quarter` or `year`), how ISC changes the
-accounts of the new sources (its connector, service desk tickets, work items by hand, or read only
-for an authoritative source), what they can do, and their connectors.
+earlier; with `--since`, compared with as many days just before.
+
+The dashboard shows the applications onboarded (and the change), how many are in production and in
+progress, the environments connected (production and test), how many onboarded applications ISC
+manages automatically, how many users can request in the Request Center and how many have a
+connection error, with charts: what was onboarded each month (`--by week`, `quarter` or `year`), how
+their accounts are managed (**Automatic** by the connector, **Service desk** tickets, **Manual** tasks
+for the owner, or **Identity source** such as HR), what ISC does for them (account creation and
+changes, enable / disable, passwords, unlock, group creation, sign-in to ISC) and the environments
+connected.
 
 The workbook adds the *Indicators* (each figure for the period and the one before, and the change),
-the count *per month* with the totals at its end, the *New sources* (connector, provisioning, their
-**capabilities** in words: *Automatic, by its connector: account creation and changes, enable /
-disable, passwords, unlock*, from the features of the source) and the *New applications* (account
-source, owner, Request Center, access requests, number of access profiles). The CSV files are the
-count per period, the new sources and the new applications.
+the count *per month*, the *Applications onboarded* (since when, environments, accounts, what ISC does,
+whether users can request them and how many access profiles, status, owner, their names in ISC and in
+the Request Center), the *Applications in progress* and the *Environments connected* (each source
+created in the period, with its application, environment, connector, features and owner). The CSV files
+are the count per period, the applications onboarded, those in progress and the environments.
 
-It reads the sources, the clusters and the service desk integrations (a few calls), the applications,
-and the access profiles of the new applications (one call each, `--no-access-profiles` to skip
-them). Counts are of the sources and applications that exist today, by their creation date: those
-created then deleted are not seen. Without the right to read the applications, only the sources are
-counted.
+**Sources named otherwise**: `--mapping` takes a CSV file with the columns *Name in ISC*,
+*Application* and *Environment* (an empty cell keeps what the name says). The easiest is to copy
+`onboarding-environments.csv`, correct the application or environment of a few lines, keep only those,
+and pass it to the next run:
+
+```csv
+Name in ISC;Application;Environment
+CGD Paie;Cegid;Production
+Badge Readers - Test;Badge System;QAL
+```
+
+It reads the sources, the clusters and the service desk integrations (a few calls), the applications
+of the Request Center, and the access profiles of those created in the period or on a source created in
+the period (one call each, `--no-access-profiles` to skip them). Counts are of the sources that exist
+today, by their creation date: those created then deleted are not seen. Without the right to read the
+Request Center, the report is written without it.
 
 ### Source status and capabilities
 
@@ -759,32 +789,34 @@ draft is written.
   - **password policies** that cover it.
 - *Roles* (also in `roles.csv`): one line per role or dimension to review, with what ties it to the
   old source (an identity attribute computed from it, its accounts or entitlements in the criteria,
-  its access profiles), the criteria concerned, the impact and what to do, and the whole of its
-  membership criteria, in plain words and as written (a role without criteria says so: requested, or
-  a list of identities). To prepare the update of the criteria:
-  - *Criteria to update*: **yes** when they read the old source, **check** when they use identity
-    attributes computed from it (to change only if the new source gives other values), **no** when
-    the role is listed for its access profiles or entitlements;
-  - *Role ID*, *Dimension ID* and *Criteria (JSON)*: the criteria as `PATCH /roles/{id}` (path
-    `/membership/criteria`) and `PATCH /roles/{id}/dimensions/{id}` take them;
-  - *New criteria (JSON)*: criteria met **through the old source or the new one**, so that members
-    keep the role while both exist. Each criterion on an account attribute or entitlement of the old
-    source gets its alternative on the new one, with the attribute of `attribute-mapping.csv`, within
-    the three levels of criteria ISC accepts (`a AND old.x` becomes `a AND (old.x OR new.y)`). Those
-    on identity attributes are copied, to add the values of the new source if they differ, and so
-    are those of a role listed only for its access (they do not depend on the old source).
-    *New criteria note* says what is left: an attribute without counterpart, entitlement values to
+  its access profiles), the criteria concerned, the impact and what to do, and its membership
+  criteria in plain words (a role without criteria says so: requested, or a list of identities).
+  *Criteria to update*: **yes** when they read the old source, **check** when they use identity
+  attributes computed from it (to change only if the new source gives other values), **no** when the
+  role is listed for its access profiles or entitlements.
+- *Role criteria* (also in `role-criteria.csv`, the file to edit and import): one line per role or
+  dimension with criteria, **all its criteria in one cell**, as text and in JSON, today and proposed:
+  - *Role ID*, *Dimension ID* and *Criteria to update*;
+  - *Criteria (text)*: `(identity.department EQUALS "Finance" AND identity.location EQUALS "Paris")
+    OR HR.status EQUALS "A"` (`<source>.<attribute>` for an account attribute, `entitlement
+    <source>.<attribute>` for an entitlement);
+  - *Criteria (JSON)*: the same criteria as `PATCH /roles/{id}` (path `/membership/criteria`) and
+    `PATCH /roles/{id}/dimensions/{id}` take them;
+  - *New criteria (text)* and *New criteria (JSON)*: criteria met **through the old source or the new
+    one**, so that members keep the role while both exist. Each criterion on an account attribute or
+    entitlement of the old source gets its alternative on the new one, with the attribute of
+    `attribute-mapping.csv`, within the three levels of criteria ISC accepts (`a AND old.x` becomes
+    `a AND (old.x OR new.y)`). Those on identity attributes are copied, to add the values of the new
+    source if they differ, and so are those of a role listed only for its access (they do not depend
+    on the old source);
+  - *New criteria note*: what is left, an attribute without counterpart, entitlement values to
     replace, or `<new source id>` while the new source does not exist.
 
-  The JSON columns are in a monospaced font, on one line: the formula bar shows the whole of it.
-  Criteria longer than a cell holds (32,000 characters, for a role with hundreds of values) are in
-  `role-criteria/<Role ID>.json` (`.new.json` for the new ones), the cell giving that file: nothing is
-  cut. In `roles.csv`, each role is on one line (the lines of a cell joined by ` | `), so Excel and
-  any import tool read it as it is.
-- *Role criteria* (also in `role-criteria.csv`): one line per single criterion of these roles and
-  dimensions, current and new (when they differ): source, attribute, operation, value, the group it
-  is in, whether it is on the old source, to filter them (every role that reads `jobCode` of the old
-  source, for instance).
+  The criteria columns are in a monospaced font, on one line: the formula bar shows the whole of
+  them. Criteria longer than a cell holds (32,000 characters, for a role with hundreds of values) are
+  in `role-criteria/<Role ID>.txt` and `.json` (`.new.txt` and `.new.json` for the new ones), the cell
+  giving that file: nothing is cut. In both CSV files each role is on one line, so Excel and any
+  import tool read them as they are.
 
 Once the new source is given, each old account attribute is matched to it (mapping file, or same
 name in its account schema), every mapping is shown before and after, and draft JSON is written for

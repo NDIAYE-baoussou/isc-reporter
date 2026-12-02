@@ -5,6 +5,24 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `onboarding` (`kpi`) speaks to management in **applications and environments** instead of sources:
+  the environment is read at the end of the source name (`Cegid - QAL` is the QAL environment of
+  Cegid; `Cegid User`, with no environment and starting with Cegid, its production). An application is
+  *onboarded* when its production is connected and *in progress* while only its test environments are.
+  The dashboard counts the applications onboarded, in production and in progress, the environments
+  connected (production and test), those managed automatically, those users can request, those with a
+  connection error; the sheets and CSV files are *Applications onboarded*, *Applications in progress*
+  and *Environments connected*. `--mapping` places the sources named otherwise (a CSV file with *Name in
+  ISC*, *Application* and *Environment*, as in the environments CSV).
+- The doughnut legends of the PDF reports stay in one column (a second one ran past the chart).
+- `migration`: the *Role criteria* sheet and `role-criteria.csv` give **all the criteria of a role in one
+  cell**, one line per role or dimension, as text (`identity.department EQUALS "Finance" AND ...`) and
+  in JSON, today (*Criteria (text)*, *Criteria (JSON)*) and proposed (*New criteria (text)*, *New
+  criteria (JSON)*, *New criteria note*), with the role and dimension ids: the file to edit and import.
+  They replace the line per single criterion. The *Roles* sheet and `roles.csv` keep the analysis and
+  the criteria in plain words. Criteria longer than a cell go to `role-criteria/<Role ID>.txt` and
+  `.json`.
+
 ## [0.11.0] - 2026-12-02
 
 - `onboarding` (alias `kpi`): **KPIs for management** on the sources and applications created over a

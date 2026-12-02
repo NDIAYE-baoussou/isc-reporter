@@ -236,12 +236,13 @@ def _onboarding(args) -> int:
 
     current, previous = onboarding.periods(args.months, _day(args.since, "--since"),
                                            _day(args.until, "--until"))
+    mapping = onboarding.read_mapping(args.mapping)
     log.info("Period: %s, compared with %s", current.text(), previous.text())
     isc = _connect(args)
     data = onboarding.fetch(isc, current, previous, args.by, access_profiles=not args.no_access_profiles)
     for note in data.notes:
         log.warning("%s", note)
-    result = onboarding.analyse(data)
+    result = onboarding.analyse(data, mapping)
     base = _base(args, "onboarding")
     for fmt in dict.fromkeys(args.format):
         if fmt == "xlsx":
@@ -252,11 +253,9 @@ def _onboarding(args) -> int:
             written = onboarding.write_csv(base, result)
         for path in written:
             log.info("%s: %s", fmt.upper(), path)
-    before = result.before
-    apps = (f", {len(result.apps)} application(s) ({before['Applications created']} the period before)"
-            if data.apps is not None else "")
-    log.info("Created in the period: %d source(s) (%d the period before)%s", len(result.sources),
-             before["Sources created"], apps)
+    log.info("Onboarded in the period: %d application(s) (%d the period before), %d environment(s) "
+             "connected, %d application(s) in progress", len(result.onboarded),
+             result.before[onboarding.ONBOARDED], len(result.environments), len(result.in_progress))
     return 0
 
 
@@ -897,11 +896,13 @@ def build_parser() -> argparse.ArgumentParser:
     output(p)
 
     p = command("onboarding", _onboarding,
-                "For management: the sources and applications created over a period (by default the last "
-                "12 months), per month, compared with the same period before, and what the new ones bring: "
-                "how ISC changes the accounts of each new source (its connector, a service desk or by "
-                "hand) and what it can do (account creation, enable / disable, passwords, unlock...), "
-                "whether the new applications are in the Request Center.",
+                "For management: the applications onboarded over a period (their production connected; "
+                "by default the last 12 months), per month, compared with the same period before, those "
+                "in progress (test environments only) and the environments connected, and what ISC does "
+                "for them: how it manages their accounts (automatically, by service desk tickets or by "
+                "hand), what it does (account creation, enable / disable, passwords...), whether users "
+                "can request them. The environment of a source is at the end of its name: 'Cegid - QAL' "
+                "is the QAL environment of Cegid.",
                 aliases=["kpi"])
     when = p.add_mutually_exclusive_group()
     when.add_argument("--months", type=int, metavar="N",
@@ -913,6 +914,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="count per week, month (default), quarter or year")
     p.add_argument("--no-access-profiles", action="store_true",
                    help="do not read the access profiles of the new applications (one call each)")
+    p.add_argument("--mapping", metavar="CSV",
+                   help="the application and environment of the sources not named '<application> - "
+                        "<environment>': columns Name in ISC, Application, Environment (as in the "
+                        "environments CSV)")
     p.add_argument("--title", help="report title")
     p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
     formats(p)
