@@ -5,6 +5,15 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `migration`: the *Roles* sheet and `roles.csv` **prepare the update of the role criteria**: whether
+  they have to change (*Criteria to update*: yes, check or no), the role and dimension ids, the criteria
+  in JSON as the API takes them back, and *New criteria (JSON)* to review and complete: met through the
+  old source or the new one, with the attributes of `attribute-mapping.csv`, within the three levels of
+  criteria ISC accepts, and a note on what is left to do. A role without criteria now says so (requested,
+  or a list of identities) instead of an empty cell.
+- `migration`: a **Role criteria** sheet with one line per single criterion of these roles (current and
+  new) to filter by source, attribute or value; the JSON of the *Roles* sheet is in a monospaced font.
+
 ## [0.10.1] - 2026-12-01
 
 - `migration`: a **Roles** sheet, a section of the PDF and `roles.csv`, with one line per role or

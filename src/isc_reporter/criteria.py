@@ -456,6 +456,107 @@ def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0) ->
     return f"({joined})" if depth and len(parts) > 1 else joined
 
 
+# -- criteria to write back -------------------------------------------------------------------
+
+#: The levels of role criteria the API accepts: an operation, the operations under it, then single criteria.
+MAX_LEVELS = 3
+ACCOUNT_TYPES = ("ACCOUNT", "ENTITLEMENT")
+
+
+def api_form(node):
+    """Role or dimension criteria as the API takes them back (``PATCH /roles/{id}``, path
+    ``/membership/criteria``): ``operation``, ``key``, ``stringValue`` and ``children``, without empty
+    fields."""
+    if not isinstance(node, dict):
+        return node
+    out = {}
+    for name in ("operation", "key", "stringValue", "children"):
+        value = node.get(name)
+        if name == "key" and isinstance(value, dict):
+            value = {k: v for k, v in value.items() if v is not None} or None
+        elif name == "children" and isinstance(value, list):
+            value = [api_form(child) for child in value] or None
+        if value is not None:
+            out[name] = value
+    return out
+
+
+def _single(node) -> bool:
+    """True for one criterion (an attribute, an operation, a value), False for an operation on others."""
+    return not (isinstance(node.get("children"), list) and node["children"])
+
+
+def _operation(node) -> str:
+    return str(node.get("operation") or "").upper()
+
+
+def reads_source(leaf: dict, source_id: str) -> bool:
+    """True when *leaf* is on an account attribute or an entitlement of the source *source_id*."""
+    key = leaf.get("key") if isinstance(leaf.get("key"), dict) else {}
+    return (bool(source_id) and key.get("sourceId") == source_id
+            and str(key.get("type", "")).upper() in ACCOUNT_TYPES)
+
+
+def levels(node) -> int:
+    """How many levels *node* has: 1 for a single criterion."""
+    if not isinstance(node, dict) or _single(node):
+        return 1
+    return 1 + max(levels(child) for child in node["children"])
+
+
+def _flat(node: dict) -> dict:
+    """*node* with an operation under the same operation merged into it: ``a AND (b AND c)`` ->
+    ``a AND b AND c``."""
+    if _single(node):
+        return node
+    merged = []
+    for child in map(_flat, node["children"]):
+        if not _single(child) and _operation(child) == _operation(node):
+            merged += child["children"]
+        else:
+            merged.append(child)
+    return {**node, "children": merged}
+
+
+def with_new_source(node: dict, old_id: str, new_id: str, counterpart) -> dict:
+    """Criteria met through the old source or through the new one: each criterion on an account
+    attribute or an entitlement of the old source gets its alternative on the new one, and the result
+    stays within the :data:`MAX_LEVELS` levels the API accepts. *node* is in :func:`api_form`;
+    ``counterpart(key type, attribute)`` gives the attribute on the new source, or None to keep its name.
+
+    ``a AND old.x`` -> ``a AND (old.x OR new.y)``; ``(a AND old.x) OR b`` -> ``(a AND old.x) OR (a AND
+    new.y) OR b``; an alternative already there is not added twice."""
+
+    def swap(leaf: dict) -> dict:
+        key = leaf["key"]
+        attribute = key_attribute(key)
+        target = counterpart(str(key.get("type", "")).upper(), attribute) or attribute
+        prefix = PREFIX if str(key.get("property") or "").startswith(PREFIX) else ""
+        return {**leaf, "key": {**key, "property": prefix + target, "sourceId": new_id}}
+
+    def swapped(item: dict) -> dict:
+        if _single(item):
+            return swap(item) if reads_source(item, old_id) else item
+        return {**item, "children": [swapped(child) for child in item["children"]]}
+
+    def expand(item: dict) -> dict:
+        if _single(item):
+            if not reads_source(item, old_id):
+                return item
+            return {"operation": "OR", "children": [item, swap(item)]}
+        if _operation(item) == "OR":
+            children = []
+            for child in item["children"]:
+                children.append(child)
+                other = swapped(child)
+                if other != child and other not in item["children"] and other not in children:
+                    children.append(other)               # right after the criterion it stands for
+            return {**item, "children": children}
+        return {**item, "children": [expand(child) for child in item["children"]]}
+
+    return expand(_flat(node))
+
+
 def _segment_leaves(expression):
     if not isinstance(expression, dict):
         return

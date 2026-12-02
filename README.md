@@ -728,12 +728,25 @@ draft is written.
 - *Roles* (also in `roles.csv`): one line per role or dimension to review, with what ties it to the
   old source (an identity attribute computed from it, its accounts or entitlements in the criteria,
   its access profiles), the criteria concerned, the impact and what to do, and the whole of its
-  membership criteria, in plain words and as written.
-- *Identity attributes*: those computed from the old source, directly or from another impacted
-  attribute, and the objects that use them.
-- *Old source*: its configuration to recreate on the new one (connector, owner, correlation, rules,
-  provisioning policies, access profiles, entitlements, password policies). Its connection settings
-  are left out.
+  membership criteria, in plain words and as written (a role without criteria says so: requested, or
+  a list of identities). To prepare the update of the criteria:
+  - *Criteria to update*: **yes** when they read the old source, **check** when they use identity
+    attributes computed from it (to change only if the new source gives other values), **no** when
+    the role is listed for its access profiles or entitlements;
+  - *Role ID*, *Dimension ID* and *Criteria (JSON)*: the criteria as `PATCH /roles/{id}` (path
+    `/membership/criteria`) and `PATCH /roles/{id}/dimensions/{id}` take them;
+  - *New criteria (JSON)*: criteria met **through the old source or the new one**, so that members
+    keep the role while both exist. Each criterion on an account attribute or entitlement of the old
+    source gets its alternative on the new one, with the attribute of `attribute-mapping.csv`, within
+    the three levels of criteria ISC accepts (`a AND old.x` becomes `a AND (old.x OR new.y)`). Those
+    on identity attributes are copied, to add the values of the new source if they differ.
+    *New criteria note* says what is left: an attribute without counterpart, entitlement values to
+    replace, or `<new source id>` while the new source does not exist.
+
+  The JSON columns are in a monospaced font, to read and edit them in the sheet.
+- *Role criteria*: one line per single criterion of these roles and dimensions, current and new
+  (when they differ): source, attribute, operation, value, the group it is in, whether it is on the
+  old source, to filter them (every role that reads `jobCode` of the old source, for instance).
 
 Once the new source is given, each old account attribute is matched to it (mapping file, or same
 name in its account schema), every mapping is shown before and after, and draft JSON is written for

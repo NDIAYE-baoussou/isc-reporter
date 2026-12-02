@@ -196,7 +196,8 @@ def test_cli_offline(tmp_path):
     from openpyxl import load_workbook
 
     book = load_workbook(out / "source-migration.xlsx")
-    assert book.sheetnames == ["Dashboard", "Next steps", "Overview", "Impacts", "Roles", "Profiles",
+    assert book.sheetnames == ["Dashboard", "Next steps", "Overview", "Impacts", "Roles", "Role criteria",
+                               "Profiles",
                                "Identity attributes", "Attribute mapping", "Mappings", "Transforms",
                                "Old source", "Checks", "Chart data", "Read me"]
     overview = {row[0]: row[1] for row in book["Overview"].iter_rows(min_row=2, values_only=True)}
@@ -283,9 +284,38 @@ def test_roles_sheet_has_one_line_per_role_or_dimension(criteria_plan, tmp_path)
     overview = {row["Object type"]: row for row in overview_rows(criteria_plan)}
     assert overview["Role"]["What to do"].endswith("See the Roles sheet.")
 
+    # what to update, the ids and the criteria in JSON, as the API takes them back
+    from isc_reporter import criteria
+
+    assert [row["Criteria to update"] for row in roles.values()] == ["yes", "check", "yes"]
+    assert (finance["Role ID"], finance["Dimension ID"]) == ("finance", "")
+    assert (leavers["Role ID"], leavers["Dimension ID"]) == ("managers", "d1")
+    assert json.loads(finance["Criteria (JSON)"]) == ROLES[0]["membership"]["criteria"]
+    names = {HR_ID: "HR", NEW.id: "Workday"}
+    assert criteria.criteria_text(json.loads(finance["New criteria (JSON)"]), names) == (
+        '(identity.department EQUALS "Finance" AND identity.location EQUALS "Paris") OR HR.status EQUALS "A" '
+        'OR Workday.status EQUALS "A"')
+    assert finance["New criteria note"] == "Proposed: met through HR or Workday."
+    assert leavers["New criteria (JSON)"] == leavers["Criteria (JSON)"]          # values to check
+    assert leavers["New criteria note"].startswith("Copy of the current criteria")
+    assert "put those of Workday" in roles["Old HR group"]["New criteria note"]   # entitlement values
+
+    # each single criterion: the current ones, and the new ones when they differ
+    single = [(c["Role"], c["Version"], c["Within"], c["Source"], c["Attribute"], c["On the old source"])
+              for c in criteria_plan.role_criteria]
+    assert [s for s in single if s[0] == "Finance"] == [
+        ("Finance", "current", "OR › AND 1", "", "department", "no"),
+        ("Finance", "current", "OR › AND 1", "", "location", "no"),
+        ("Finance", "current", "OR", "HR", "status", "yes"),
+        ("Finance", "new", "OR › AND 1", "", "department", "no"),
+        ("Finance", "new", "OR › AND 1", "", "location", "no"),
+        ("Finance", "new", "OR", "HR", "status", "yes"),
+        ("Finance", "new", "OR", "Workday", "status", "no")]
+    assert [s[1:3] for s in single if s[0] == "Managers / Leavers"] == [("current", "")]   # copy: once
+
     from openpyxl import load_workbook
 
-    from isc_reporter.source_migration import ROLE_COLUMNS, build_dashboard, write_outputs
+    from isc_reporter.source_migration import CRITERIA_COLUMNS, ROLE_COLUMNS, build_dashboard, write_outputs
 
     sections = {section.title: section for section in build_dashboard(criteria_plan).sections}
     assert len(sections["Roles and dimensions to review"].rows) == 3           # in the PDF
@@ -296,7 +326,89 @@ def test_roles_sheet_has_one_line_per_role_or_dimension(criteria_plan, tmp_path)
     assert [row[1] for row in sheet.iter_rows(min_row=2, values_only=True)] == list(roles)
     lines = (tmp_path / "roles.csv").read_text(encoding="utf-8-sig").splitlines()
     assert lines[0] == ";".join(ROLE_COLUMNS)
+    single = load_workbook(tmp_path / "source-migration.xlsx")["Role criteria"]
+    assert [c.value for c in single[1]] == CRITERIA_COLUMNS
+    assert single.max_row - 1 == len(criteria_plan.role_criteria)
     assert (tmp_path / "source-migration.pdf").read_bytes()[:4] == b"%PDF"
+
+
+def test_new_criteria_to_complete_and_roles_without_criteria():
+    from isc_reporter.criteria import Objects
+    from isc_reporter.source_migration import _fit, role_rows
+
+    later = Source("Later", "", ["employeeId"])                    # not created yet, no 'status'
+    plan = analyse(PROFILES, TRANSFORMS, Source("HR"), later, {"id": "employeeId"},
+                   objects=Objects(ROLES, SEGMENTS, SOURCES))
+    note = plan.roles[0]["New criteria note"]
+    assert note.startswith("Proposed (met through HR or Later), to complete: 'status' without counterpart")
+    assert f"replace {NEW_SOURCE_ID} with the id of Later" in note
+    assert f'"sourceId": "{NEW_SOURCE_ID}"' in plan.roles[0]["New criteria (JSON)"]
+
+    def listed(name):
+        return {"Severity": "Warning", "Type": "Role", "Object": name, "Enabled": "yes",
+                "Where": "entitlements",
+                "Uses": "HR entitlement 'Payroll'", "Impact": "Grants access of the old source.",
+                "Action": "Replace it.", "Definition": ""}
+
+    objects = Objects([role("Requested"), ROLES[3]], [], [])
+    rows = {row["Role"]: row for row in role_rows([listed("Requested"), listed("Listed")], objects,
+                                                   Source("HR", HR_ID), NEW)}
+    assert rows["Requested"]["Criteria"] == (
+        "No membership criteria: the role is requested or assigned by hand.")
+    assert rows["Listed"]["Criteria"] == "No criteria: a list of 1 identity."
+    assert all(row["Criteria to update"] == "no" for row in rows.values())
+    assert all(row["New criteria (JSON)"] == "" for row in rows.values())
+    long = {"Criteria (JSON)": "x" * 40000, "Role": "Big"}
+    assert _fit(long) == {"Criteria (JSON)": "Too long for an Excel cell (40000 characters): see roles.csv.",
+                          "Role": "Big"}
+
+
+def test_criteria_with_the_new_source_stay_within_three_levels():
+    from isc_reporter import criteria
+
+    def account(attribute, value, source="old", kind="ACCOUNT"):
+        return {"operation": "EQUALS", "key": {"type": kind, "property": f"attribute.{attribute}",
+                                               "sourceId": source}, "stringValue": value}
+
+    def identity(attribute, value):
+        return {"operation": "EQUALS", "key": {"type": "IDENTITY", "property": f"attribute.{attribute}",
+                                               "sourceId": None}, "stringValue": value, "children": None}
+
+    def text(node):
+        return criteria.criteria_text(node, {"old": "OLD", "new": "NEW"})
+
+    def counterpart(kind, name):
+        return {"status": "empStatus"}.get(name)
+
+    def both(node):
+        found = criteria.with_new_source(criteria.api_form(node), "old", "new", counterpart)
+        assert criteria.levels(found) <= criteria.MAX_LEVELS
+        assert criteria.with_new_source(found, "old", "new", counterpart) == found      # added once
+        return text(found)
+
+    assert criteria.api_form(identity("department", "HR")) == {
+        "operation": "EQUALS", "key": {"type": "IDENTITY", "property": "attribute.department"},
+        "stringValue": "HR"}
+    assert both(account("status", "A")) == 'OLD.status EQUALS "A" OR NEW.empStatus EQUALS "A"'
+    assert both({"operation": "AND", "children": [identity("department", "HR"), account("status", "A")]}) == (
+        'identity.department EQUALS "HR" AND (OLD.status EQUALS "A" OR NEW.empStatus EQUALS "A")')
+    assert both({"operation": "OR", "children": [
+        {"operation": "AND", "children": [identity("department", "HR"), account("status", "A")]},
+        identity("location", "Paris")]}) == (
+        '(identity.department EQUALS "HR" AND OLD.status EQUALS "A") OR (identity.department EQUALS "HR" AND '
+        'NEW.empStatus EQUALS "A") OR identity.location EQUALS "Paris"')
+    assert both({"operation": "AND", "children": [
+        {"operation": "OR", "children": [account("groups", "Staff", kind="ENTITLEMENT"), identity("x", "1")]},
+        account("jobCode", "X")]}) == (
+        '(entitlement OLD.groups EQUALS "Staff" OR entitlement NEW.groups EQUALS "Staff" OR identity.x '
+        'EQUALS '
+        '"1") AND (OLD.jobCode EQUALS "X" OR NEW.jobCode EQUALS "X")')
+    assert both({"operation": "AND", "children": [                  # an AND under an AND is merged into it
+        {"operation": "AND", "children": [account("status", "A"), identity("x", "1")]},
+                                                  identity("y", "2")]}) == (
+        '(OLD.status EQUALS "A" OR NEW.empStatus EQUALS "A") AND identity.x EQUALS "1" AND identity.y '
+        'EQUALS "2"')
+    assert both(account("status", "A", source="other")) == 'other.status EQUALS "A"'    # another source
 
 
 def test_attributes_computed_from_impacted_ones_are_impacted_too():

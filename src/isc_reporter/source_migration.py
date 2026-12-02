@@ -71,6 +71,7 @@ class Plan:
     impacted: dict[str, str] = field(default_factory=dict)      # identity attribute -> why it may change
     criteria: list[dict] = field(default_factory=list)          # rows of the Impacts sheet
     roles: list[dict] = field(default_factory=list)             # rows of the Roles sheet (ROLE_COLUMNS)
+    role_criteria: list[dict] = field(default_factory=list)     # their single criteria (CRITERIA_COLUMNS)
     criteria_analysed: bool = False                             # some objects besides profiles were read
     criteria_notes: list[str] = field(default_factory=list)     # what could not be read
     chosen: bool = True                                         # False: the new source is not chosen yet
@@ -293,7 +294,8 @@ def analyse(profiles: list[dict], transforms: dict[str, dict], old: Source, new:
         rows.sort(key=lambda r: (r["Severity"] != WARNING, source_usage.TYPE_ORDER.index(r["Type"]),
                                  r["Object"].lower()))
         plan.criteria = rows
-        plan.roles = role_rows(rows, objects, old, new)
+        plan.roles = role_rows(rows, objects, old, new, plan.attributes, plan.impacted)
+        plan.role_criteria = role_criteria_rows(plan.roles, source_names(objects, old, new), old.id)
         plan.criteria_notes = list(objects.notes)
         plan.analysed = source_usage.analysed(objects, profiles)
         plan.criteria_analysed = any(plan.analysed.values())
@@ -411,7 +413,9 @@ def steps(plan: Plan) -> list[str]:
         "Create the transforms (copies), then the new identity profile(s), in a sandbox tenant; recreate the "
         "lifecycle states of the new profile and set its priority.",
         "Rewrite the role criteria and the provisioning policy fields that read the old source; check those "
-        "that use impacted identity attributes (role membership is recomputed at the next identity refresh).",
+        "that use impacted identity attributes (role membership is recomputed at the next identity refresh). "
+        "The Roles sheet (and roles.csv) gives the criteria of each role in JSON, and new criteria to "
+        "review and complete; Role criteria lists each single criterion.",
         "Point the workflows and connector rules that name the old source to the new one.",
         "Correlate the accounts of the new source to the existing identities, then run an identity refresh.",
         "Compare identity attribute values before and after on a sample of identities.",
@@ -440,7 +444,24 @@ READ_ME = [
               "criteria in plain words and as written. Role membership is recomputed at each identity "
               "refresh: if an identity attribute gets new values (codes, case, format), identities gain or "
               "lose roles and their access; a criterion on an account attribute or entitlement of the old "
-              "source stops matching once its accounts are gone. Also in roles.csv."),
+              "source stops matching once its accounts are gone. 'Criteria to update': yes (they read the "
+              "old source), check (they use identity attributes computed from it: to change only if the new "
+              "source gives other values), no (the role is listed for its access). 'Role ID', 'Dimension ID' "
+              "and 'Criteria (JSON)' are what PATCH /roles/{id} (and /roles/{id}/dimensions/{id}) needs; "
+              "'New criteria (JSON)' proposes criteria met through the old source or the new one, so that "
+              "members keep the role during the migration, and 'New criteria note' says what is left to "
+              "complete. The JSON is the form the API takes: operation (AND, OR, EQUALS, NOT_EQUALS, "
+              "CONTAINS, STARTS_WITH, ENDS_WITH...), key (type IDENTITY, ACCOUNT or ENTITLEMENT, property "
+              "attribute.<name>, sourceId for an account attribute or an entitlement), stringValue, "
+              "children; three levels at most: an operation, the operations under it, then single "
+              "criteria. Also in roles.csv; an Excel cell holds 32,767 characters, longer criteria are in "
+              "roles.csv only."),
+    ("Role criteria", "One line per single criterion of the roles and dimensions of the Roles sheet: its "
+                      "source, attribute, operation and value, whether it is on the old source, and where it "
+                      "is ('Within': the operations above it from the top; OR › AND 2 is in the second "
+                      "group, an AND, of an OR). The current criteria, and the new ones when they differ "
+                      "('Version'), to filter them by source, attribute or value. For reading: the new "
+                      "criteria are edited in the Roles sheet or roles.csv."),
     ("Profiles", "Impacted identity profiles and what to do with each."),
     ("Identity attributes", "The identity attributes computed from the old source, directly or from another "
                             "impacted attribute, and the objects that use them: their values may change."),
@@ -473,23 +494,32 @@ def _result(status: str) -> str:
     return "Assumed" if "assumed" in status else "OK"
 
 
-ROLE_COLUMNS = ["Severity", "Role", "Type", "Enabled", "Depends on the old source through", "Where", "Impact",
-                "Action", "Criteria", "Definition"]
+ROLE_COLUMNS = ["Severity", "Role", "Type", "Enabled", "Criteria to update",
+                "Depends on the old source through",
+                "Where", "Impact", "Action", "Criteria", "Definition", "Role ID", "Dimension ID",
+                "Criteria (JSON)",
+                "New criteria note", "New criteria (JSON)"]
+#: What "Criteria to update" says: the criteria read the old source, they use identity attributes computed
+#: from it, or the role is listed for something else (its access profiles or entitlements).
+UPDATE, CHECK, KEEP = "yes", "check", "no"
+UPDATE_FILLS = {UPDATE: "F8CBAD", CHECK: "FFE699"}
+#: The most characters an Excel cell holds.
+EXCEL_CELL = 32767
 
 
-def role_rows(rows: list[dict], objects, old: Source, new: Source) -> list[dict]:
+def role_rows(rows: list[dict], objects, old: Source, new: Source, attributes: dict[str, dict] | None = None,
+              impacted: dict[str, str] | None = None) -> list[dict]:
     """One row per role or dimension of the Impacts rows (see :data:`ROLE_COLUMNS`): what ties it to the old
-    source, its impacts and actions together, and its whole criteria, in plain words and as written."""
-    names = {s.get("id", ""): s.get("name", "") for s in objects.sources or [] if s.get("id")}
-    for source in (old, new):
-        if source.id:
-            names.setdefault(source.id, source.name)
-    definitions = {}
+    source, its impacts and actions together, its whole criteria in plain words, as written and in JSON
+    (the form ``PATCH /roles/{id}`` takes), whether they have to change, and new criteria to review: met
+    through the old source or the new one, so that the role is kept during the migration."""
+    names = source_names(objects, old, new)
+    holders: dict[tuple[str, str], tuple[dict, str, str]] = {}
     for role in objects.roles or []:
-        definitions[(criteria.ROLE, role.get("name", ""))] = (role.get("membership") or {}).get("criteria")
+        holders[(criteria.ROLE, role.get("name", ""))] = (role, role.get("id", ""), "")
         for dimension in role.get("dimensions") or []:
-            definitions[(criteria.DIMENSION, f"{role.get('name', '')} / {dimension.get('name', '')}")] = (
-                dimension.get("membership") or {}).get("criteria")
+            holders[(criteria.DIMENSION, f"{role.get('name', '')} / {dimension.get('name', '')}")] = (
+                dimension, role.get("id", ""), dimension.get("id", ""))
     grouped: dict[tuple[str, str], dict] = {}
     for row in rows:
         if row["Type"] not in (criteria.ROLE, criteria.DIMENSION):
@@ -506,16 +536,158 @@ def role_rows(rows: list[dict], objects, old: Source, new: Source) -> list[dict]
                 entry[part].append(row[column])
     out = []
     for key, entry in grouped.items():
-        node = definitions.get(key)
+        holder, role_id, dimension_id = holders.get(key, ({}, "", ""))
+        node = (holder.get("membership") or {}).get("criteria")
+        update, note, proposal = _new_criteria(node, old, new, attributes or {}, impacted or {})
         out.append({"Severity": entry["Severity"], "Role": entry["Role"], "Type": entry["Type"],
-                    "Enabled": entry["Enabled"],
+                    "Enabled": entry["Enabled"], "Criteria to update": update,
                     "Depends on the old source through": "\n".join(entry["uses"]),
                     "Where": "\n".join(entry["where"]), "Impact": "\n".join(entry["impacts"]),
                     "Action": "\n".join(entry["actions"]),
-                    "Criteria": criteria.criteria_words(node, names) if node else "",
-                    "Definition": criteria.criteria_text(node, names) if node else ""})
+                    "Criteria": (criteria.criteria_words(node, names) if node
+                                 else _no_criteria(holder, key[0])),
+                    "Definition": criteria.criteria_text(node, names) if node else "",
+                    "Role ID": role_id, "Dimension ID": dimension_id,
+                    "Criteria (JSON)": _json(criteria.api_form(node)) if node else "",
+                    "New criteria note": note, "New criteria (JSON)": _json(proposal) if proposal else ""})
     return sorted(out, key=lambda r: (r["Severity"] != WARNING, r["Type"] != criteria.ROLE,
                                       r["Role"].lower()))
+
+
+def source_names(objects, old: Source, new: Source) -> dict[str, str]:
+    """Source id -> name, for the criteria: those read, the old source and the new one."""
+    names = {s.get("id", ""): s.get("name", "") for s in objects.sources or [] if s.get("id")}
+    for source in (old, new):
+        if source.id:
+            names.setdefault(source.id, source.name)
+    if not new.id:
+        names[NEW_SOURCE_ID] = new.name                   # in the new criteria, until the source exists
+    return names
+
+
+CRITERIA_COLUMNS = ["Role", "Type", "Criteria to update", "Version", "Within", "Criteria type", "Source",
+                    "Attribute", "Operation", "Value", "On the old source", "Role ID", "Dimension ID"]
+KEY_WORDS = {"IDENTITY": "Identity attribute", "ACCOUNT": "Account attribute", "ENTITLEMENT": "Entitlement"}
+
+
+def role_criteria_rows(roles: list[dict], names: dict[str, str], old_id: str) -> list[dict]:
+    """One row per single criterion (see :data:`CRITERIA_COLUMNS`) of the current criteria of the Roles rows,
+    and of their new criteria when these differ: to filter them by attribute, source or value."""
+    out = []
+    for role in roles:
+        versions = [("current", role["Criteria (JSON)"])]
+        if role["New criteria (JSON)"] != role["Criteria (JSON)"]:
+            versions.append(("new", role["New criteria (JSON)"]))
+        for version, text in versions:
+            if not text:
+                continue
+            for within, leaf in _placed(json.loads(text)):
+                key = leaf["key"]
+                kind = str(key.get("type", "")).upper()
+                source = key.get("sourceId") or ""
+                out.append({"Role": role["Role"], "Type": role["Type"],
+                            "Criteria to update": role["Criteria to update"], "Version": version,
+                            "Within": within, "Criteria type": KEY_WORDS.get(kind, kind.title()),
+                            "Source": names.get(source, source), "Attribute": criteria.key_attribute(key),
+                            "Operation": str(leaf.get("operation", "")),
+                            "Value": str(leaf.get("stringValue", "")),
+                            "On the old source": "yes" if criteria.reads_source(leaf, old_id) else "no",
+                            "Role ID": role["Role ID"], "Dimension ID": role["Dimension ID"]})
+    return out
+
+
+def _placed(node, within: tuple[str, ...] = (), position: int = 0):
+    """``(where, single criterion)``: where is the operations above it from the top, a group with its
+    position (``OR › AND 2``: in the second group, an AND, of an OR); empty for a single criterion."""
+    children = node.get("children") if isinstance(node, dict) else None
+    if isinstance(children, list) and children:
+        operation = str(node.get("operation") or "").upper()
+        label = f"{operation} {position}" if within else operation
+        for index, child in enumerate(children, start=1):
+            yield from _placed(child, (*within, label), index)
+    elif isinstance(node, dict) and isinstance(node.get("key"), dict):
+        yield " › ".join(within), node
+
+
+def role_tables(plan: Plan) -> list[dashboard.Table]:
+    """The Roles and Role criteria sheets."""
+    return [
+        dashboard.Table("Roles", [_fit(row) for row in plan.roles],
+                        wide=WIDE | {"Depends on the old source through", "Criteria", "New criteria note"},
+                        mono={"Criteria (JSON)", "New criteria (JSON)"},
+                        fills={"Severity": SEVERITY_FILLS, "Criteria to update": UPDATE_FILLS}),
+        dashboard.Table("Role criteria", plan.role_criteria,
+                        fills={"Criteria to update": UPDATE_FILLS, "On the old source": {"yes": "F8CBAD"},
+                               "Version": {"new": "E2EFDA"}}),
+    ]
+
+
+def _json(node) -> str:
+    return json.dumps(node, ensure_ascii=False)
+
+
+def _no_criteria(holder: dict, kind: str) -> str:
+    membership = holder.get("membership") or {}
+    if str(membership.get("type", "")).upper() == "IDENTITY_LIST":
+        count = len(membership.get("identities") or [])
+        return f"No criteria: a list of {count} identit{'y' if count == 1 else 'ies'}."
+    subject = "role" if kind == criteria.ROLE else "dimension"
+    return f"No membership criteria: the {subject} is requested or assigned by hand."
+
+
+def _new_criteria(node, old: Source, new: Source, attributes: dict[str, dict],
+                  impacted: dict[str, str]) -> tuple[str, str, dict | None]:
+    """``(Criteria to update, New criteria note, new criteria)`` of a role or dimension. Criteria that read
+    the old source get an alternative on the new one (:func:`criteria.with_new_source`); those on impacted
+    identity attributes are copied, to add the values the new source gives if they differ."""
+    if not node:
+        return KEEP, "", None
+    current = criteria.api_form(node)
+    found = list(criteria.leaves(current))
+    on_old = [leaf for leaf in found if criteria.reads_source(leaf, old.id)]
+    if not on_old:
+        uses_impacted = any(str((leaf.get("key") or {}).get("type", "")).upper() == "IDENTITY"
+                            and criteria._lookup(impacted, criteria.key_attribute(leaf["key"])) is not None
+                            for leaf in found)
+        if not uses_impacted:
+            return KEEP, "", None
+        return CHECK, (f"Copy of the current criteria: add the values {new.name} gives, if they differ from "
+                       "those of today."), current
+    lowered = {name.lower(): info for name, info in attributes.items()}
+
+    def counterpart(kind: str, attribute: str) -> str | None:
+        if kind != "ACCOUNT":
+            return None                                    # an entitlement: same attribute, values to check
+        info = attributes.get(attribute) or lowered.get(attribute.lower()) or {}
+        return info.get("new_attribute") or None
+
+    proposal = criteria.with_new_source(current, old.id, new.id or NEW_SOURCE_ID, counterpart)
+    if criteria.levels(proposal) > criteria.MAX_LEVELS:
+        return UPDATE, (f"Copy of the current criteria, to rewrite by hand: an alternative on {new.name} "
+                        f"would go beyond the {criteria.MAX_LEVELS} levels of criteria ISC accepts."), current
+    todo = []
+    missing = sorted({criteria.key_attribute(leaf["key"]) for leaf in on_old
+                      if str(leaf["key"].get("type", "")).upper() == "ACCOUNT"
+                      and not counterpart("ACCOUNT", criteria.key_attribute(leaf["key"]))})
+    if missing:
+        listed = ", ".join(f"'{name}'" for name in missing)
+        todo.append(f"{listed} without counterpart on {new.name} yet (see attribute-mapping.csv): "
+                    "the old name is kept")
+    if any(str(leaf["key"].get("type", "")).upper() == "ENTITLEMENT" for leaf in on_old):
+        todo.append(f"the entitlements are those of {old.name}: put those of {new.name}")
+    if not new.id:
+        todo.append(f"replace {NEW_SOURCE_ID} with the id of {new.name} once it exists")
+    met = f"met through {old.name} or {new.name}"
+    if todo:
+        return UPDATE, f"Proposed ({met}), to complete: {'; '.join(todo)}.", proposal
+    return UPDATE, f"Proposed: {met}.", proposal
+
+
+def _fit(row: dict) -> dict:
+    """*row* for the workbook: a text longer than an Excel cell is replaced by where to find it."""
+    return {column: (f"Too long for an Excel cell ({len(value)} characters): see roles.csv."
+                     if isinstance(value, str) and len(value) > EXCEL_CELL else value)
+            for column, value in row.items()}
 
 
 def overview_rows(plan: Plan) -> list[dict]:
@@ -622,8 +794,7 @@ def build_dashboard(plan: Plan, title: str = "") -> dashboard.Dashboard:
         dashboard.Table("Next steps", next_steps, wide=WIDE),
         dashboard.Table("Overview", overview, wide=WIDE, red_positive={"Warnings"}),
         dashboard.Table("Impacts", plan.criteria, wide=WIDE, fills={"Severity": SEVERITY_FILLS}),
-        dashboard.Table("Roles", plan.roles, wide=WIDE | {"Depends on the old source through", "Criteria"},
-                        fills={"Severity": SEVERITY_FILLS}),
+        *role_tables(plan),
         dashboard.Table("Profiles", profiles, wide=WIDE),
         dashboard.Table("Identity attributes", attribute_rows(plan), wide=WIDE),
         dashboard.Table("Attribute mapping", attributes, wide=WIDE, fills={"Result": RESULT_FILLS}),
@@ -642,7 +813,8 @@ def build_dashboard(plan: Plan, title: str = "") -> dashboard.Dashboard:
         dashboard.Section("Mappings that change", [m for m in mappings if m["Change"] != "unchanged"],
                           ["Profile", "Identity attribute", "Change", "Today", "After the migration"]),
         dashboard.Section("Roles and dimensions to review", plan.roles,
-                          ["Severity", "Role", "Depends on the old source through", "Criteria", "Action"]),
+                          ["Severity", "Role", "Criteria to update", "Depends on the old source through",
+                           "Criteria", "Action"]),
         dashboard.Section("Objects to change", plan.criteria,
                           ["Severity", "Type", "Object", "Where", "Uses", "Action"]),
         dashboard.Section("Old source", plan.source, ["Setting", "Old source", "On the new source"]),

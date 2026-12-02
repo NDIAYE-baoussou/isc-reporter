@@ -914,6 +914,8 @@ def sample_criteria():
         role("Regional Access", None, dimensional=True, dimensions=[
             {"id": "Operations", "name": "Operations", "parentId": "Regional Access",
              "membership": {"type": "STANDARD", "criteria": leaf("department", "Operations")}}]),
+        role("Payroll Approvers", None, requestable=True,                   # requested: no criteria
+             entitlements=[{"type": "ENTITLEMENT", "id": "payroll-approver", "name": "Payroll Approver"}]),
     ]
     segments = [{"id": "Finance applications", "name": "Finance applications", "active": True,
                  "visibilityCriteria": {"expression": {"operator": "EQUALS", "attribute": "department",
