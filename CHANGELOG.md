@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-02
+
 - `migration`: the *Roles* sheet and `roles.csv` **prepare the update of the role criteria**: whether
   they have to change (*Criteria to update*: yes, check or no), the role and dimension ids, the criteria
   in JSON as the API takes them back, and *New criteria (JSON)* to review and complete: met through the
