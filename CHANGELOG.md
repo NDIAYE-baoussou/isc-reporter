@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-03
+
 - Role criteria with **a list of values** (`"values": ["000200", "000017"]`, `stringValue` null, as ISC
   gives several values of one criterion) lost their values: the SDK models drop that field. Roles and
   dimensions are now read as the API sends them, so `migration`, `attribute`, `lifecycle`,
