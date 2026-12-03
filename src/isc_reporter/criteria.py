@@ -50,12 +50,15 @@ class Objects:
 
 def fetch(isc, sources: bool = True) -> Objects:
     """Roles (with the dimensions of dynamic roles), segments and, with *sources*, sources (with their
-    account correlation) from the tenant. A type that cannot be read is noted, and the analysis goes on."""
-    from isc_reporter.api import call_or_none, error_message, list_all, model_json
+    account correlation) from the tenant. A type that cannot be read is noted, and the analysis goes on.
+
+    Roles and dimensions are read as the API sends them: the SDK models drop the ``values`` of a
+    criterion (``jobCode EQUALS ["000200", "000017"]``), and the criteria would lose them."""
+    from isc_reporter.api import call_or_none, compact, error_message, list_all, list_json, model_json
 
     objects = Objects()
     try:
-        roles = [model_json(r) for r in list_all(isc.roles.list_roles_v1, page_size=ROLE_PAGE)]
+        roles = compact(list_json(isc.roles.list_roles_v1_without_preload_content, page_size=ROLE_PAGE))
     except Exception as exc:
         objects.notes.append(f"Roles not read ({error_message(exc)}).")
     else:
@@ -63,8 +66,9 @@ def fetch(isc, sources: bool = True) -> Objects:
             if not role.get("dimensional"):
                 continue
             try:
-                role["dimensions"] = [model_json(d) for d in list_all(
-                    isc.dimensions.list_dimensions_v1, page_size=ROLE_PAGE, role_id=role.get("id", ""))]
+                role["dimensions"] = compact(list_json(
+                    isc.dimensions.list_dimensions_v1_without_preload_content, page_size=ROLE_PAGE,
+                    role_id=role.get("id", "")))
             except Exception as exc:
                 objects.notes.append(f"Dimensions of the role '{role.get('name', '')}' not read "
                                      f"({error_message(exc)}).")
@@ -208,7 +212,6 @@ def _criteria_rows(kind, name, enabled, criteria, impacted, old, new, attributes
         key = leaf.get("key") or {}
         key_type = str(key.get("type", "")).upper()
         attribute = key_attribute(key)
-        value = leaf.get("stringValue", "")
         if key_type == "IDENTITY":
             reason = _lookup(impacted, attribute)
             if reason is None:
@@ -217,7 +220,10 @@ def _criteria_rows(kind, name, enabled, criteria, impacted, old, new, attributes
             subject = "role" if kind == ROLE else "dimension"
             impact = (f"Identity attribute {reason}: if its values change, identities gain or lose the "
                       f"{subject} (and its access) at the next identity refresh.")
-            action = f'Check that the new source gives the value "{value}" to the same identities.'
+            found = leaf_values(leaf) or [""]
+            said = (f'the value "{found[0]}"' if len(found) == 1
+                    else "the values " + ", ".join(f'"{value}"' for value in found))
+            action = f"Check that the new source gives {said} to the same identities."
         elif old.id and key.get("sourceId") == old.id and key_type in ("ACCOUNT", "ENTITLEMENT"):
             if key_type == "ACCOUNT":
                 uses = f"{old.name} account attribute '{attribute}'"
@@ -321,8 +327,22 @@ def key_attribute(key: dict) -> str:
     return prop[len(PREFIX):] if prop.startswith(PREFIX) else prop
 
 
+def leaf_values(leaf: dict) -> list[str]:
+    """The values of a single criterion: its ``stringValue``, or the list of its ``values`` (``jobCode
+    EQUALS ["000200", "000017"]``: one of them; ``NOT_EQUALS``: none of them). Empty values are left out."""
+    found = [leaf.get("stringValue")]
+    if isinstance(leaf.get("values"), list):
+        found += leaf["values"]
+    out = []
+    for value in found:
+        if value not in (None, "") and str(value) not in out:
+            out.append(str(value))
+    return out
+
+
 def leaves(node):
-    """The leaf criteria (one attribute, one operation, one value) of a role or dimension."""
+    """The single criteria (one attribute, one operation, one value or a list of them) of a role or
+    dimension."""
     if not isinstance(node, dict):
         return
     if isinstance(node.get("children"), list) and node["children"]:
@@ -340,11 +360,15 @@ def _leaf_text(leaf: dict, names: dict[str, str]) -> str:
         subject = f"{'entitlement ' if key_type == 'ENTITLEMENT' else ''}{source}.{key_attribute(key)}"
     else:
         subject = f"identity.{key_attribute(key)}"
-    return f'{subject} {str(leaf.get("operation", "")).upper()} "{leaf.get("stringValue", "")}"'
+    found = leaf_values(leaf)
+    value = (f'"{found[0]}"' if len(found) == 1 else "[" + ", ".join(f'"{v}"' for v in found) + "]" if found
+             else '""')
+    return f'{subject} {str(leaf.get("operation", "")).upper()} {value}'
 
 
 def criteria_text(node, names: dict[str, str], depth: int = 0) -> str:
-    """Readable form of role or dimension criteria, e.g. ``identity.department EQUALS "Finance"``."""
+    """Readable form of role or dimension criteria, e.g. ``identity.department EQUALS "Finance"``; a list of
+    values between square brackets: ``identity.jobCode EQUALS ["000200", "000017"]``."""
     if not isinstance(node, dict):
         return ""
     if isinstance(node.get("children"), list) and node["children"]:
@@ -386,10 +410,36 @@ def _subject(leaf: dict, names: dict[str, str]) -> str:
     return attribute_words(key_attribute(key))
 
 
-def _leaf_words(leaf: dict, names: dict[str, str]) -> str:
+#: The operations negating another: with a list of values, none of them must match.
+NEGATIONS = {"NOT_EQUALS": "EQUALS", "DOES_NOT_CONTAIN": "CONTAINS"}
+
+
+def _leaf_words(leaf: dict, names: dict[str, str], limit: int | None = LIST_LIMIT) -> str:
+    """One criterion for a reader; with a list of values, ``job code is '000200', '000017' or '000120'``
+    (``is neither 'a' nor 'b'``, ``does not contain 'a', 'b' or 'c'`` for a negation)."""
     operation = str(leaf.get("operation", "")).upper()
     verb = OPERATION_WORDS.get(operation, operation.lower().replace("_", " "))
-    return f"{_subject(leaf, names)} {verb} '{leaf.get('stringValue', '')}'"
+    found = leaf_values(leaf) or [""]
+    subject = _subject(leaf, names)
+    if len(found) == 1:
+        return f"{subject} {verb} '{found[0]}'"
+    return f"{subject} {_several(operation, found, limit)}"
+
+
+def _several(operation: str, values: list[str], limit: int | None) -> str:
+    """An operation on several values, without its subject: ``is 'a' or 'b'``, ``is none of 'a', 'b' and
+    'c'``."""
+    positive = NEGATIONS.get(operation, operation)
+    verb = OPERATION_WORDS.get(positive, positive.lower().replace("_", " "))
+    counted = "one of " if limit is not None and len(values) > limit else ""
+    if operation not in NEGATIONS:
+        return f"{verb} {counted}{_listed(values, 'or', limit)}"
+    if operation == "NOT_EQUALS" and len(values) == 2:
+        return f"is neither '{values[0]}' nor '{values[1]}'"
+    if operation == "NOT_EQUALS":
+        return f"is none of {_listed(values, 'and', limit)}"
+    negative = OPERATION_WORDS.get(operation, operation.lower().replace("_", " "))
+    return f"{negative} {'any of ' if counted else ''}{_listed(values, 'or', limit)}"
 
 
 def _listed(values: list[str], last: str, limit: int | None = LIST_LIMIT) -> str:
@@ -421,7 +471,7 @@ def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0,
         return ""
     children = node.get("children")
     if not (isinstance(children, list) and children):
-        return _leaf_words(node, names) if isinstance(node.get("key"), dict) else ""
+        return _leaf_words(node, names, limit) if isinstance(node.get("key"), dict) else ""
     either = str(node.get("operation") or "AND").upper() == "OR"
     operation = "EQUALS" if either else "NOT_EQUALS"
     groups: dict[str, list[dict]] = {}
@@ -441,17 +491,14 @@ def criteria_words(node, names: dict[str, str] | None = None, depth: int = 0,
             parts.append(criteria_words(item, names, depth + 1, limit))
             continue
         leaves = groups[item]
-        values = [str(leaf.get("stringValue", "")) for leaf in leaves]
-        subject = _subject(leaves[0], names)
-        if len(values) == 1:
-            parts.append(_leaf_words(leaves[0], names))
-        elif either:
-            counted = "one of " if limit is not None and len(values) > limit else ""
-            parts.append(f"{subject} is {counted}{_listed(values, 'or', limit)}")
-        elif len(values) == 2:
-            parts.append(f"{subject} is neither '{values[0]}' nor '{values[1]}'")
-        else:
-            parts.append(f"{subject} is none of {_listed(values, 'and', limit)}")
+        if len(leaves) == 1:
+            parts.append(_leaf_words(leaves[0], names, limit))
+            continue
+        values = []
+        for leaf in leaves:
+            values += [value for value in leaf_values(leaf) or [""] if value not in values]
+        parts.append(f"{_subject(leaves[0], names)} {_several(operation, values, limit)}"
+                     if len(values) > 1 else _leaf_words(leaves[0], names, limit))
     parts = [part for part in parts if part]
     joined = (" or " if either else " and ").join(parts)
     return f"({joined})" if depth and len(parts) > 1 else joined
@@ -466,15 +513,17 @@ ACCOUNT_TYPES = ("ACCOUNT", "ENTITLEMENT")
 
 def api_form(node):
     """Role or dimension criteria as the API takes them back (``PATCH /roles/{id}``, path
-    ``/membership/criteria``): ``operation``, ``key``, ``stringValue`` and ``children``, without empty
-    fields."""
+    ``/membership/criteria``): ``operation``, ``key``, ``values`` (a list of values) or ``stringValue`` (one
+    value) and ``children``, without empty fields."""
     if not isinstance(node, dict):
         return node
     out = {}
-    for name in ("operation", "key", "stringValue", "children"):
+    for name in ("operation", "key", "values", "stringValue", "children"):
         value = node.get(name)
         if name == "key" and isinstance(value, dict):
             value = {k: v for k, v in value.items() if v is not None} or None
+        elif name == "values" and isinstance(value, list):
+            value = value or None
         elif name == "children" and isinstance(value, list):
             value = [api_form(child) for child in value] or None
         if value is not None:

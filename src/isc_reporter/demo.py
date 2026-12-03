@@ -969,7 +969,9 @@ def sample_criteria():
 
     def leaf(attribute, value, kind="IDENTITY", source=None):
         key = {"type": kind, "property": f"attribute.{attribute}", **({"sourceId": source} if source else {})}
-        return {"operation": "EQUALS", "key": key, "stringValue": value}
+        # a list: one of its values, as ISC gives several values of one criterion
+        return {"operation": "EQUALS", "key": key, **({"values": value} if isinstance(value, list)
+                                                      else {"stringValue": value})}
 
     def role(name, criteria, enabled=True, **extra):
         membership = {"type": "STANDARD", "criteria": criteria} if criteria else None
@@ -977,7 +979,7 @@ def sample_criteria():
 
     roles = [
         role("Finance Analyst", {"operation": "AND", "children": [
-            leaf("department", "Finance"), leaf("cloudLifecycleState", "active")]}),
+            leaf("department", "Finance"), leaf("cloudLifecycleState", ["active", "joiner"])]}),
         role("HR Partner", {"operation": "OR", "children": [
             leaf("department", "HR"), leaf("jobCode", "HRBP", "ACCOUNT", "HR System")]},
              accessProfiles=[{"type": "ACCESS_PROFILE", "id": "hr-administration",

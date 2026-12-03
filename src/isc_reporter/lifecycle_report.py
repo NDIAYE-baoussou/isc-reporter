@@ -287,10 +287,6 @@ def _on_state(leaf) -> bool:
             and criteria.key_attribute(key).lower() == ATTRIBUTE.lower())
 
 
-def _values(leaf: dict) -> list[str]:
-    return [str(v) for v in [leaf.get("stringValue"), *(leaf.get("values") or [])] if v not in (None, "")]
-
-
 def _holds(node, state: str, others: bool) -> bool:
     """Whether role criteria hold for an identity in lifecycle *state* when every other condition gives
     *others*."""
@@ -308,7 +304,7 @@ def _holds(node, state: str, others: bool) -> bool:
     if operation not in SUPPORTED:
         return others                         # an operation not known: as uncertain as another condition
     positive = NEGATIONS.get(operation, operation)
-    found = any(compare(positive, state, value) for value in _values(node))
+    found = any(compare(positive, state, value) for value in criteria.leaf_values(node))
     return not found if operation in NEGATIONS else found
 
 
@@ -338,7 +334,7 @@ def _criteria_uses(roles: list[dict], segments: list[dict], names: dict[str, str
                      (d.get("membership") or {}).get("criteria")) for d in role.get("dimensions") or []]
         for kind, obj, node in targets:
             named = [value for leaf in (criteria.leaves(node) if node else []) if _on_state(leaf)
-                     for value in _values(leaf)]
+                     for value in criteria.leaf_values(leaf)]
             if not named:
                 continue
             lower = {value.lower() for value in named}

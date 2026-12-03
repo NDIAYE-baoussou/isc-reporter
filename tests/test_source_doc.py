@@ -310,7 +310,9 @@ def test_cli_from_the_tenant(tmp_path, monkeypatch):
             types.SimpleNamespace(name="uid", display_name="Username")]),
         lifecycle_states=FakeApi(get_lifecycle_states_v1=lambda identity_profile_id, limit, offset:
                                  [] if offset else STATES.get(identity_profile_id, [])),
-        roles=FakeApi(list_roles_v1=one_page(OBJECTS.roles)), segments=FakeApi(list_segments_v1=one_page([])),
+        roles=FakeApi(list_roles_v1_without_preload_content=lambda limit, offset, **kwargs: Raw(
+            [] if offset else OBJECTS.roles)),
+        segments=FakeApi(list_segments_v1=one_page([])),
         search=FakeApi(search_post_v1=lambda search, limit: [{"id": "ap1", "name": "AD - Staff"}]),
         access_profiles=FakeApi(list_access_profiles_v1_without_preload_content=lambda limit=None, offset=0,
                                 **kw:

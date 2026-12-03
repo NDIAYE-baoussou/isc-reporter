@@ -466,6 +466,64 @@ def test_criteria_with_the_new_source_stay_within_three_levels():
     assert both(account("status", "A", source="other")) == 'other.status EQUALS "A"'    # another source
 
 
+def test_criteria_with_a_list_of_values():
+    """ISC gives the values of a criterion in a list ("values", stringValue null) that the SDK models drop:
+    the roles are read as the API sends them, and every value is kept, shown and proposed."""
+    from conftest import FakeApi, FakeIsc, Raw
+    from isc_reporter import criteria
+
+    def single(operation, kind, attribute, values, source=None):
+        return {"operation": operation, "key": {"type": kind, "property": f"attribute.{attribute}",
+                                                "sourceId": source},
+                "values": values, "stringValue": None, "children": None}
+
+    sent = {"operation": "AND", "key": None, "values": None, "stringValue": None, "children": [
+        single("EQUALS", "IDENTITY", "jobCode", ["J200", "J017", "J120"]),
+        single("CONTAINS", "ACCOUNT", "distinguishedName", ["CN"], HR_ID),
+        single("EQUALS", "IDENTITY", "cloudLifecycleState", ["active", "joiner"]),
+        single("STARTS_WITH", "IDENTITY", "displayName", ["TST-"])]}
+    testers = {**role("Testers"), "membership": {"type": "STANDARD", "criteria": sent, "identities": None}}
+    isc = FakeIsc(roles=FakeApi(list_roles_v1_without_preload_content=lambda limit, offset: Raw(
+                      [] if offset else [testers])),
+                  segments=FakeApi(list_segments_v1=lambda limit, offset: []))
+    objects = criteria.fetch(isc, sources=False)
+    node = objects.roles[0]["membership"]["criteria"]
+    assert node["children"][0] == {"operation": "EQUALS", "values": ["J200", "J017", "J120"],
+                                   "key": {"type": "IDENTITY", "property": "attribute.jobCode"}}
+
+    names = {HR_ID: "HR", NEW.id: "Workday"}
+    assert criteria.criteria_text(node, names) == (
+        'identity.jobCode EQUALS ["J200", "J017", "J120"] AND HR.distinguishedName CONTAINS "CN" AND '
+        'identity.cloudLifecycleState EQUALS ["active", "joiner"] AND '
+        'identity.displayName STARTS_WITH "TST-"')
+    assert criteria.criteria_words(node, names) == (
+        "job code is 'J200', 'J017' or 'J120' and the account attribute distinguishedName on HR "
+        "contains 'CN' and lifecycle state is 'active' or 'joiner' and display name starts with 'TST-'")
+    assert criteria.criteria_words(single("NOT_EQUALS", "IDENTITY", "jobCode", ["J1", "J2"])) == (
+        "job code is neither 'J1' nor 'J2'")
+    assert criteria.criteria_words(single("DOES_NOT_CONTAIN", "IDENTITY", "title", ["a", "b", "c"])) == (
+        "title does not contain 'a', 'b' or 'c'")
+    assert criteria.criteria_words(single("EQUALS", "IDENTITY", "jobCode", [f"J{n}" for n in range(10)])) == (
+        "job code is one of 10 values ('J0', 'J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7' and 2 more)")
+    assert criteria.api_form(sent)["children"][0] == {           # as PATCH /roles/{id} takes it back
+        "operation": "EQUALS", "key": {"type": "IDENTITY", "property": "attribute.jobCode"},
+        "values": ["J200", "J017", "J120"]}
+
+    plan = analyse(PROFILES, TRANSFORMS, Source("HR"), NEW, {"id": "employeeId"},
+                   objects=criteria.Objects(objects.roles, SEGMENTS, SOURCES))
+    row = next(row for row in plan.roles if row["Role"] == "Testers")
+    assert json.loads(row["Criteria (JSON)"]) == criteria.api_form(sent)
+    assert row["Criteria (text)"] == criteria.criteria_text(node, names)
+    assert '(HR.distinguishedName CONTAINS "CN" OR Workday.distinguishedName CONTAINS "CN")' in (
+        row["New criteria (text)"])
+    proposed = json.loads(row["New criteria (JSON)"])
+    assert proposed["children"][1]["children"][1]["values"] == ["CN"]
+    assert proposed["children"][0] == criteria.api_form(sent)["children"][0]
+    actions = {r["Where"]: r["Action"] for r in plan.criteria if r["Object"] == "Testers"}
+    assert actions['identity.cloudLifecycleState EQUALS ["active", "joiner"]'] == (
+        'Check that the new source gives the values "active", "joiner" to the same identities.')
+
+
 def test_attributes_computed_from_impacted_ones_are_impacted_too():
     from isc_reporter.criteria import impacted_attributes
 
@@ -538,7 +596,8 @@ def test_model_json_handles_dates_and_enums():
     profile = IdentityProfile.from_dict({**PROFILES[0], "created": "2024-03-17T09:31:59.493Z",
                                          "modified": "2026-10-11T13:11:58.273Z"})
     assert model_json(profile)["name"] == "IP_HR"
-    # str enums (str() gives "RoleCriteriaKeyType.IDENTITY") become their plain value
+    # str enums (str() gives "RoleCriteriaKeyType.IDENTITY") become their plain value (other objects than the
+    # roles: those are read as the API sends them)
     from sailpoint.roles.models import Role
 
     role = Role.from_dict({**ROLES[1], "owner": OWNER})
@@ -551,7 +610,7 @@ def test_cli_against_tenant(tmp_path, monkeypatch):
     from sailpoint.sources.models.model_schema import ModelSchema
     from sailpoint.transforms.models import Transform
 
-    from conftest import FakeApi, FakeIsc
+    from conftest import FakeApi, FakeIsc, Raw
 
     dated = {"created": "2024-03-17T09:31:59.493Z", "modified": "2026-10-11T13:11:58.273Z"}
     profiles = [IdentityProfile.from_dict({**p, **dated}) for p in PROFILES]
@@ -560,8 +619,6 @@ def test_cli_against_tenant(tmp_path, monkeypatch):
     schemas = {"h" * 32: ["id", "endDate", "manager", "status", "department", "x"],
                "w" * 32: ["employeeId", "endDate", "manager", "status"]}
 
-    from sailpoint.dimensions.models import Dimension
-    from sailpoint.roles.models import Role
     from sailpoint.segments.models import Segment
     from sailpoint.sources.models import CorrelationConfig
     from sailpoint.sources.models import Source as SourceModel
@@ -572,8 +629,8 @@ def test_cli_against_tenant(tmp_path, monkeypatch):
         **({"managerCorrelationMapping": manager} if name == "HR" else {})})
         for name, source_id in sources.items()}
     correlation = {"h" * 32: CorrelationConfig.from_dict({"attributeAssignments": [assignment("uid", "id")]})}
-    roles = [Role.from_dict({**finance("h" * 32), "owner": OWNER}),
-             Role.from_dict({**{k: v for k, v in ROLES[4].items() if k != "dimensions"}, "owner": OWNER})]
+    roles = [{**finance("h" * 32), "owner": OWNER},
+             {**{k: v for k, v in ROLES[4].items() if k != "dimensions"}, "owner": OWNER}]
 
     def list_sources_v1(filters=None, limit=250, offset=0):
         if filters:
@@ -595,9 +652,10 @@ def test_cli_against_tenant(tmp_path, monkeypatch):
         identity_attributes=FakeApi(list_identity_attributes_v1=lambda **kw: []),
         sources=FakeApi(list_sources_v1=list_sources_v1, get_source_schemas_v1=get_source_schemas_v1,
                         get_correlation_config_v1=lambda id: correlation.get(id)),
-        roles=FakeApi(list_roles_v1=first_page(roles)),
-        dimensions=FakeApi(list_dimensions_v1=lambda role_id, limit, offset:
-                           [Dimension.from_dict({**LEAVERS, "owner": OWNER})] if not offset else []),
+        roles=FakeApi(list_roles_v1_without_preload_content=lambda limit, offset: Raw(
+            roles if not offset else [])),
+        dimensions=FakeApi(list_dimensions_v1_without_preload_content=lambda role_id, limit, offset: Raw(
+            [{**LEAVERS, "owner": OWNER}] if not offset else [])),
         segments=FakeApi(list_segments_v1=first_page([Segment.from_dict(SEGMENTS[0])])))
     monkeypatch.setattr("isc_reporter.client.connect", lambda *args, **kwargs: isc)
     out = tmp_path / "out"
@@ -617,5 +675,6 @@ def test_cli_against_tenant(tmp_path, monkeypatch):
     assert ("Role dimension", "Managers / Leavers", 'identity.cloudLifecycleState EQUALS "inactive"') in found
     assert ("Segment", "Finance visibility", 'identity.department EQUALS "Finance"') in found
     assert ("Manager correlation", "HR", "HR.managerId = identity.uid") in found
-    assert [kw["limit"] for kw in isc.roles.called("list_roles_v1")] == [50]   # the API allows 50 at most
-    assert isc.dimensions.called("list_dimensions_v1")[0]["role_id"] == "managers"
+    # read as the API sends them (the SDK models drop the values of a criterion), 50 at a time at most
+    assert [kw["limit"] for kw in isc.roles.called("list_roles_v1_without_preload_content")] == [50]
+    assert isc.dimensions.called("list_dimensions_v1_without_preload_content")[0]["role_id"] == "managers"

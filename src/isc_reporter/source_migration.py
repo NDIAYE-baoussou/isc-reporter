@@ -455,15 +455,16 @@ READ_ME = [
                       "ISC) and 'Criteria (JSON)' as the API takes them back, with 'Role ID' and 'Dimension "
                       "ID': what PATCH /roles/{id} (and /roles/{id}/dimensions/{id}) needs. 'New criteria "
                       "(text)' and 'New criteria (JSON)' propose criteria met through the old source or the "
-                      "new one, so that members keep the role during the migration; 'New criteria note' says "
-                      "what is left to complete. The JSON is the form the API takes: operation (AND, OR, "
-                      "EQUALS, NOT_EQUALS, CONTAINS, STARTS_WITH, ENDS_WITH...), key (type IDENTITY, ACCOUNT "
-                      "or ENTITLEMENT, property attribute.<name>, sourceId for an account attribute or an "
-                      "entitlement), stringValue, children; three levels at most: an operation, the "
-                      "operations under it, then single criteria. Criteria longer than a cell holds (32,000 "
-                      "characters) are in role-criteria/<Role ID>.json and .txt (.new.json and .new.txt for "
-                      "the new ones), the cell giving that file. Also in role-criteria.csv, one line per "
-                      "role: the file to edit and import."),
+                      "new one, so that members keep the role during the migration; 'New criteria note' says"
+                      " what is left to complete. The JSON is the form the API takes: operation (AND, OR, "
+                      "EQUALS, NOT_EQUALS, CONTAINS, STARTS_WITH, ENDS_WITH...), key (type IDENTITY, ACCOUNT"
+                      " or ENTITLEMENT, property attribute.<name>, sourceId for an account attribute or an "
+                      "entitlement), values (a list of values: one of them matches) or stringValue (one "
+                      "value), children; three levels at most: an operation, the operations under it, then "
+                      "single criteria. Criteria longer than a cell holds (32,000 characters) are in "
+                      "role-criteria/<Role ID>.json and .txt (.new.json and .new.txt for the new ones), the "
+                      "cell giving that file. Also in role-criteria.csv, one line per role: the file to edit"
+                      " and import."),
     ("Profiles", "Impacted identity profiles and what to do with each."),
     ("Identity attributes", "The identity attributes computed from the old source, directly or from another "
                             "impacted attribute, and the objects that use them: their values may change."),

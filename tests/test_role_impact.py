@@ -6,7 +6,7 @@ import json
 import pytest
 from openpyxl import load_workbook
 
-from conftest import FakeApi, FakeIsc
+from conftest import FakeApi, FakeIsc, Raw
 from isc_reporter import cli, role_impact
 from isc_reporter.errors import UsageError
 
@@ -103,6 +103,20 @@ def test_criteria_on_identity_account_and_entitlement_values():
     assert role_impact.unsupported(odd) == ["REGEX"] and role_impact.members(odd, IDENTITIES, {}) == set()
 
 
+def test_criteria_with_a_list_of_values():
+    """A criterion with a list of values ("values", stringValue null) matches one of them; negated, none."""
+    def several(attribute, operation, values):
+        return {"operation": operation, "key": {"type": "IDENTITY", "property": f"attribute.{attribute}"},
+                "values": values, "stringValue": None}
+
+    alice = person("alice", "Audit")
+    assert role_impact.matches(several("department", "EQUALS", ["Finance", "audit"]), alice, {})
+    assert not role_impact.matches(several("department", "EQUALS", ["Finance", "Sales"]), alice, {})
+    assert not role_impact.matches(several("department", "NOT_EQUALS", ["Finance", "audit"]), alice, {})
+    assert role_impact.matches(several("department", "NOT_EQUALS", ["Finance", "Sales"]), alice, {})
+    assert role_impact.matches(several("displayName", "STARTS_WITH", ["Bob", "Ali"]), alice, {})
+
+
 def test_identity_list_and_role_without_criteria():
     listed = {**ROLE, "membership": {"type": "IDENTITY_LIST", "identities": [{"id": "eve"}, {"id": "zoe"}]}}
     assert role_impact.members(listed, IDENTITIES, {}) == {"eve", "zoe"}
@@ -177,7 +191,7 @@ def test_load_role_from_files(tmp_path):
 
 
 def fake_isc(role=ROLE):
-    from sailpoint.roles.models import Role, RoleIdentity
+    from sailpoint.roles.models import RoleIdentity
 
     profiles = [{"id": "ap1", "name": "Finance AD", "source": {"id": AD, "name": "AD"},
                  "entitlements": [{k: v for k, v in USERS.items() if k not in ("source", "type")}]},
@@ -188,7 +202,7 @@ def fake_isc(role=ROLE):
                 for i, how in ASSIGNED.items()]
     accounts = [{"id": "acc1", "identityId": "eve", "attributes": {"costCenter": "FIN-07"}}]
     return FakeIsc(
-        roles=FakeApi(list_roles_v1=lambda **kw: [Role.from_dict(role)],
+        roles=FakeApi(list_roles_v1_without_preload_content=lambda **kw: Raw([role]),
                       get_role_assigned_identities_v1=lambda id, limit, offset:
                       assigned if not offset else []),
         search=FakeApi(search_post_v1=lambda search, limit: documents[search.indices[0]]),

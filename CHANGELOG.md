@@ -5,6 +5,14 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- Role criteria with **a list of values** (`"values": ["000200", "000017"]`, `stringValue` null, as ISC
+  gives several values of one criterion) lost their values: the SDK models drop that field. Roles and
+  dimensions are now read as the API sends them, so `migration`, `attribute`, `lifecycle`,
+  `source-doc` and `role-impact` keep every value. The JSON of *Role criteria* gives them back in `values`, the text
+  between square brackets (`identity.jobCode EQUALS ["000200", "000017"]`), the plain words as a list
+  (`job code is '000200' or '000017'`), and `role-impact` matches one of them (none of them for
+  `NOT_EQUALS` and `DOES_NOT_CONTAIN`).
+
 ## [0.12.0] - 2026-12-02
 
 - `onboarding` (`kpi`) speaks to management in **applications and environments** instead of sources:

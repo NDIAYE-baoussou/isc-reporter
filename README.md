@@ -799,9 +799,10 @@ draft is written.
   - *Role ID*, *Dimension ID* and *Criteria to update*;
   - *Criteria (text)*: `(identity.department EQUALS "Finance" AND identity.location EQUALS "Paris")
     OR HR.status EQUALS "A"` (`<source>.<attribute>` for an account attribute, `entitlement
-    <source>.<attribute>` for an entitlement);
+    <source>.<attribute>` for an entitlement); a criterion with a list of values gives them between
+    square brackets, `identity.jobCode EQUALS ["000200", "000017"]` (one of them);
   - *Criteria (JSON)*: the same criteria as `PATCH /roles/{id}` (path `/membership/criteria`) and
-    `PATCH /roles/{id}/dimensions/{id}` take them;
+    `PATCH /roles/{id}/dimensions/{id}` take them, with `values` (a list) or `stringValue` (one value);
   - *New criteria (text)* and *New criteria (JSON)*: criteria met **through the old source or the new
     one**, so that members keep the role while both exist. Each criterion on an account attribute or
     entitlement of the old source gets its alternative on the new one, with the attribute of

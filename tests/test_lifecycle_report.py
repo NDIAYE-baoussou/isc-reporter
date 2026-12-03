@@ -300,7 +300,8 @@ def test_cli_from_the_tenant(tmp_path, monkeypatch):
                                  [] if offset else states.get(identity_profile_id, [])),
         sources=FakeApi(list_sources_v1=one_page([Obj(id=AD, name="AD")]),
                         list_provisioning_policies_v1=one_page([p for p in POLICIES])),
-        roles=FakeApi(list_roles_v1=one_page(ROLES)),
+        roles=FakeApi(list_roles_v1_without_preload_content=lambda limit, offset, **kwargs: Raw(
+            [] if offset else ROLES)),
         segments=FakeApi(list_segments_v1=one_page(SEGMENTS)),
         workflows=FakeApi(list_workflows_v1_without_preload_content=lambda **kwargs: Raw(WORKFLOWS)),
         connector_rules=FakeApi(get_connector_rule_list_v1_without_preload_content=(

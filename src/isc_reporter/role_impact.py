@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from isc_reporter import dashboard
-from isc_reporter.criteria import criteria_text, key_attribute, leaves
+from isc_reporter.criteria import NEGATIONS, criteria_text, key_attribute, leaf_values, leaves
 from isc_reporter.csvio import write_table
 from isc_reporter.errors import UsageError
 from isc_reporter.query import quote
@@ -40,7 +40,6 @@ OUTCOME_COLOURS = {NEW_ACCESS: dashboard.BLUE, ROLE_ONLY: dashboard.GREEN, KEEPS
 BY_CRITERIA, BY_REQUEST = "ROLE_MEMBERSHIP", "ACCESS_REQUEST"
 ASSIGNED_BY = {BY_CRITERIA: "criteria", BY_REQUEST: "access request", "": "not known"}
 NEW_ACCOUNT = "new account"
-NEGATIONS = {"NOT_EQUALS": "EQUALS", "DOES_NOT_CONTAIN": "CONTAINS"}
 ORDERINGS = {"GREATER_THAN": operator.gt, "LESS_THAN": operator.lt,
              "GREATER_THAN_EQUALS": operator.ge, "LESS_THAN_EQUALS": operator.le}
 SUPPORTED = {"EQUALS", "CONTAINS", "STARTS_WITH", "ENDS_WITH", *NEGATIONS, *ORDERINGS}
@@ -66,14 +65,16 @@ class RoleData:
 
 
 def find_role(isc, name: str) -> dict:
-    from isc_reporter.api import call, model_json
+    from isc_reporter.api import call_json, compact
 
-    found = call(isc.roles.list_roles_v1, filters=f"name eq {quote(name)}", limit=2) or []
+    # as the API sends it: the SDK models drop the list of values of a criterion ("values")
+    found = call_json(isc.roles.list_roles_v1_without_preload_content, filters=f"name eq {quote(name)}",
+                      limit=2) or []
     if not found:
         raise UsageError(f"role '{name}' not found")
     if len(found) > 1:
         raise UsageError(f"role name '{name}' is ambiguous")
-    return model_json(found[0])
+    return compact(found[0])
 
 
 def load_role(paths: list[str], name: str | None = None) -> dict:
@@ -231,8 +232,9 @@ def matches(node, identity: dict, accounts: dict[str, dict[str, list[dict]]]) ->
     if not node.get("key"):
         return False
     positive = NEGATIONS.get(operation, operation)
-    expected = str(node.get("stringValue") or "")
-    found = any(compare(positive, value, expected) for value in values(node["key"], identity, accounts))
+    expected = leaf_values(node) or [""]                  # a list of values: one of them (none, negated)
+    found = any(compare(positive, value, wanted) for value in values(node["key"], identity, accounts)
+                for wanted in expected)
     return not found if operation in NEGATIONS else found
 
 

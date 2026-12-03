@@ -208,6 +208,9 @@ def fake_isc():
     def one_page(items):
         return lambda limit, offset, **kwargs: [] if offset else items
 
+    def raw_page(items):
+        return lambda limit, offset, **kwargs: Raw([] if offset else items)
+
     return FakeIsc(
         identity_attributes=FakeApi(list_identity_attributes_v1=lambda include_system: DEFINITIONS),
         identity_profiles=FakeApi(list_identity_profiles_v1=one_page(PROFILES)),
@@ -215,8 +218,8 @@ def fake_isc():
         sources=FakeApi(list_sources_v1=one_page([Obj(SOURCES[0])]),
                         list_provisioning_policies_v1=one_page(POLICIES),
                         get_correlation_config_v1=lambda id: SOURCES[0]["correlationConfig"]),
-        roles=FakeApi(list_roles_v1=one_page(ROLES)),
-        dimensions=FakeApi(list_dimensions_v1=one_page(DIMENSIONS)),
+        roles=FakeApi(list_roles_v1_without_preload_content=raw_page(ROLES)),
+        dimensions=FakeApi(list_dimensions_v1_without_preload_content=raw_page(DIMENSIONS)),
         segments=FakeApi(list_segments_v1=one_page(SEGMENTS)),
         workflows=FakeApi(list_workflows_v1_without_preload_content=lambda **kwargs: Raw(WORKFLOWS)),
         lifecycle_states=FakeApi(get_lifecycle_states_v1=lambda identity_profile_id, limit, offset:
