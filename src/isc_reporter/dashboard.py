@@ -169,6 +169,8 @@ def _formats(book) -> dict:
         "bold": book.add_format({"bold": True}),
         "block_title": book.add_format({"bold": True, "font_size": 13, "font_color": "#" + DARK,
                                         "valign": "vcenter"}),
+        "block_note": book.add_format({"italic": True, "font_color": "#78909C", "text_wrap": True,
+                                       "valign": "top"}),
         "red": book.add_format({"font_color": "#C62828", "bold": True}),
         "green": book.add_format({"font_color": "#2E7D32"}),
         "grey": book.add_format({"font_color": "#757575"}),
@@ -236,7 +238,8 @@ def _blocks(book, sheet, blocks: list[Block], row: int, fmt) -> None:
         sheet.merge_range(row, 1, row, GRID_COLUMNS, block.title, fmt["block_title"])
         row += 1
         if block.note:
-            sheet.merge_range(row, 1, row, GRID_COLUMNS, block.note, fmt["subtitle"])
+            sheet.merge_range(row, 1, row, GRID_COLUMNS, block.note, fmt["block_note"])
+            sheet.set_row(row, 15 * _lines(block.note, GRID_COLUMNS) + 3)
             row += 1
         if not block.rows:
             sheet.write(row, 1, "None.", fmt["grey"])

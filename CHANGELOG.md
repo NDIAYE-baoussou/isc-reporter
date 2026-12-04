@@ -5,6 +5,14 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `role-analysis`: the *Dashboard* sheet, and the first pages of the PDF, are simpler and made to present
+  to the HR team **how the change of the attribute values impacts the roles**: four figures (the
+  attributes the roles use, the roles that depend on them, the people in these roles, the values to
+  give), two charts, the impact attribute by attribute (where the value comes from, its values in the
+  roles, the roles and the people concerned), the values to give with the most people first, and the
+  next steps. The PDF then lists the values the roles use; the details stay in the sheets. With
+  `--old-source`, the title is *How the <source> migration impacts our roles*.
+
 ## [0.13.1] - 2026-12-04
 
 - `role-analysis`: the *Roles* sheet and `roles.csv` give the names of the access profiles and the

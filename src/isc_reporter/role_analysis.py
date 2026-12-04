@@ -1122,13 +1122,12 @@ READ_ME = [
                                "identities they select today and the values no identity has. With "
                                "--value-map, New criteria: the criteria with the new values, as JSON to "
                                "apply."),
-    ("Dashboard", "The key figures and charts, then, under the charts: What to do, step by step, with who "
-                  "does it (HR team, Migration team, Role owners) and the sheet with the details; the values"
-                  " for the HR team to give, held by the most identities first (with --value-map: the new "
-                  "values); with --old-source, the roles most affected by the migration, selecting the most "
-                  "identities first; Fewer roles, one line per kind of suggestion with the total; and one "
-                  "line per attribute. The PDF has the same tables after its charts, but the one per "
-                  "attribute."),
+    ("Dashboard", "For the HR team: how the change of the attribute values impacts the roles (with "
+                  "--old-source, the attributes computed from that source). Four figures, two charts, then "
+                  "the impact attribute by attribute (where the value comes from, the values the roles use, "
+                  "the roles that depend on it, the people in these roles, the values to give), the values "
+                  "to give with the most people first, and the next steps. The PDF has the same, then every "
+                  "value the roles use."),
     ("Attributes", "One line per identity attribute (or account attribute, or entitlement) read by the "
                    "criteria: the roles that use it, its values in the criteria, those no identity has, how "
                    "many identities have a value, and the values they have that no role uses. 'Changes with "
@@ -1215,22 +1214,13 @@ def _present(rows: list[dict], *columns: str) -> list[str]:
     return [column for column in columns if column in (rows or [{}])[0]]
 
 
-#: What to do for each kind of suggestion, in the summary of the Dashboard.
-ACTIONS = {NOTHING: "Delete them, unless kept for reports or certifications.",
-           DISABLED: "Delete them if no longer needed; if kept, their criteria follow the migration too.",
-           NOBODY: "Delete them, or correct their values (those in another format are not counted).",
-           DUPLICATE: "Keep one role of each group, delete the others.",
-           SAME_CRITERIA: "Merge each group into one role with all of their access.",
-           SAME_ACCESS: "Merge each group into one role selecting whoever one of them selects.",
-           NEW_SAME: "Merge each group when the new criteria are applied.",
-           SAME_IDENTITIES: "Merge each group, once sure it is not by chance.",
-           COVERED: "Delete them: their members get all of their access from another role.",
-           SIMILAR: "Information: one role per value; check whether values share the same access.",
-           ONE: "Information: an access request or an identity list may be simpler.",
-           ALWAYS: "Simplify their criteria: a part every identity meets."}
 WHO_FILLS = {"HR team": "DDEBF7", "Migration team": "FFF2CC", "Role owners": "E2EFDA"}
-#: The rows of the summary tables of the Dashboard; the sheets have them all.
+#: The rows of the tables of the Dashboard; the sheets have them all.
 TOP = 15
+#: Under the impact table of the Dashboard: why a change of value matters.
+WHY = ("Roles select people on these values, again at each identity refresh: when a value changes or "
+       "disappears and the roles are not updated, the people who have it lose these roles and the access "
+       "they give.")
 
 
 def _mapping_state(row: dict) -> str:
@@ -1273,339 +1263,206 @@ def _count(value) -> int:
     return value if isinstance(value, int) else 0
 
 
+def _hr_name(attribute: str, data: RoleData) -> str:
+    """An identity attribute as the HR team names it: its display name, or its name in words (``jobCode``:
+    *Job code*)."""
+    name = data.labels.get(attribute) or criteria.attribute_words(attribute)
+    return name[:1].upper() + name[1:]
+
+
+def _concerned(result: Result) -> dict[Key, str]:
+    """The identity attributes the Dashboard is about, with their names: with --old-source, those whose values
+    may change; otherwise every identity attribute the criteria read."""
+    found = {}
+    for row in result.values:
+        key = row["_key"]
+        if key[0] == "IDENTITY" and (not result.data.old_source or result.changes.get(key)):
+            found.setdefault(key, row["Attribute"])
+    return found
+
+
+def _readers(result: Result, keys) -> list[Unit]:
+    """The enabled roles and dimensions whose criteria read one of *keys*."""
+    return [unit for unit in result.units
+            if unit.enabled and any(key_of(leaf) in keys for leaf in leaves(unit.node))]
+
+
+def _people(result: Result, found: list[Unit]):
+    """How many identities the roles *found* select today, or "" when the identities were not read."""
+    if result.identities is None:
+        return ""
+    chosen = [unit.members for unit in found if unit.members is not None]
+    return len(frozenset().union(*chosen)) if chosen else 0
+
+
+def _impacts(result: Result) -> list[dict]:
+    """One row per attribute of :func:`_concerned`: where its value comes from, its values in the criteria,
+    the enabled roles that read it, the people they select today, and the values the HR team has still to
+    give."""
+    origins = _origins(result.data)
+    giving = Counter(row["Attribute"].lower() for row in _to_give(result))
+    rows = []
+    for key, attribute in _concerned(result).items():
+        found = _readers(result, {key})
+        rows.append({"Attribute": _hr_name(attribute, result.data),
+                     "Comes from": "\n".join(origins.get(key[2], [])) or "-",
+                     "Values the roles use": len({row["Value"].lower() for row in result.values
+                                                  if row["_key"] == key}),
+                     "Roles": len(found), "People in these roles": _people(result, found),
+                     "Values to give": giving[key[2]]})
+    return sorted(rows, key=lambda r: (-r["Roles"], r["Attribute"].lower()))
+
+
 def _kpis(result: Result) -> list[tuple[str, str, str]]:
     data = result.data
-    roles = [unit for unit in result.units if unit.kind == ROLE]
-    with_criteria = sum(unit.kind == ROLE and unit.node is not None for unit in result.units)
-    pairs = {(row["_key"], row["Value"].lower()) for row in result.values}
-    not_held = {(row["_key"], row["Value"].lower()) for row in result.not_held}
-    other_format = {(row["_key"], row["Value"].lower()) for row in result.not_held
-                    if row["Close values held"]}
-    checked = any(row["Check"] != NOT_CHECKED for row in result.values)
-    held_text = str(len(not_held)) + (f"  ({len(other_format)} in another format)" if other_format else "")
-    kpis = [("Roles", f"{len(roles)}  ({with_criteria} with criteria)", dashboard.BLUE),
-            ("Used by the criteria", f"{len(result.attributes)} attributes, {len(pairs)} values",
-             dashboard.BLUE),
-            ("Values no identity has", held_text if checked else "not checked",
-             dashboard.GREY if not checked else dashboard.RED if not_held else dashboard.GREEN)]
-    if data.old_source:
-        kpis.append((f"Roles depending on {data.old_source}", str(len(result.changing)),
-                     dashboard.AMBER if result.changing else dashboard.GREEN))
-    else:
-        nobody = [unit for unit in result.units if unit.node is not None and unit.enabled
-                  and unit.members is not None and not unit.members]
-        kpis.append(("Enabled roles selecting nobody", str(len(nobody)) if checked else "not checked",
-                     dashboard.GREY if not checked else dashboard.RED if nobody else dashboard.GREEN))
-    if result.identities is not None:
-        left = result.identities - (result.selected or 0)
-        kpis.append(("Identities selected by no role", f"{left} of {result.identities}",
-                     dashboard.AMBER if left else dashboard.GREEN))
-    else:
-        kpis.append(("Identities selected by no role", "not read", dashboard.GREY))
-    kpis.append(("Roles after the suggestions", f"{len(roles) - result.saved}  (-{result.saved})",
-                 dashboard.AMBER if result.saved else dashboard.GREEN))
+    concerned = _concerned(result)
+    found = _readers(result, set(concerned))
+    total = sum(unit.enabled and unit.node is not None for unit in result.units)
+    people = _people(result, found)
     to_give = len(_to_give(result))
-    if data.value_map is not None:
-        kpis.append(("Values to define", str(to_give), dashboard.RED if to_give else dashboard.GREEN))
-        updates = sum(row["Status"] == TO_UPDATE for row in result.new_criteria)
-        kpis.append(("Criteria to update", str(updates), dashboard.AMBER if updates else dashboard.GREEN))
-    else:
-        kpis.append(("Values for the HR team to give", str(to_give),
-                     dashboard.AMBER if to_give else dashboard.GREEN))
-        concerned = {name for row in result.suggestions if row["Roles fewer"]
-                     for name in row["Role names"].split("\n")[:1 if row["Suggestion"] == COVERED else None]}
-        kpis.append(("Roles to merge or delete", str(len(concerned)),
-                     dashboard.AMBER if concerned else dashboard.GREEN))
-    return kpis
+    attributes = (f"Attributes from {data.old_source} the roles use" if data.old_source
+                  else "Attributes the roles use")
+    return [
+        (attributes, str(len(concerned)), dashboard.BLUE),
+        ("Roles that depend on them", f"{len(found)} of {total}",
+         dashboard.AMBER if found else dashboard.GREEN),
+        ("People in these roles", f"{people} of {result.identities}" if people != "" else "not counted",
+         dashboard.AMBER if people else dashboard.GREY if people == "" else dashboard.GREEN),
+        ("Values still to give" if data.value_map is not None else "Values for the HR team to give",
+         str(to_give), dashboard.RED if to_give else dashboard.GREEN)]
 
 
 def _charts(result: Result) -> list[dashboard.Chart]:
-    data = result.data
     charts = []
-    top = result.attributes[:12]
-    if top:
-        charts.append(dashboard.Chart("Roles per attribute", "bar", [row["_label"] for row in top],
-                                      [("Roles", [row["Roles"] for row in top], dashboard.BLUE)]))
-    most = sorted(result.values, key=lambda r: (-r["Roles"], r["_label"].lower(), r["Value"].lower()))[:12]
-    if most:
-        charts.append(dashboard.Chart("Values used by the most roles", "bar",
-                                      [f"{r['_label']} {r['Operation']} '{r['Value']}'" for r in most],
-                                      [("Roles", [row["Roles"] for row in most], dashboard.BLUE)]))
+    impacts = _impacts(result)
+    if impacts:
+        counted = result.identities is not None
+        column = "People in these roles" if counted else "Roles"
+        title = "People in the roles that depend on each attribute" if counted else \
+            "Roles that depend on each attribute"
+        charts.append(dashboard.Chart(title, "bar", [row["Attribute"] for row in impacts[:12]],
+                                      [("People" if counted else "Roles",
+                                        [_count(row[column]) for row in impacts[:12]], dashboard.AMBER)]))
+    concerned = _concerned(result)
     held: dict[tuple, dict] = {}
     for row in result.values:
-        if row["_key"][0] != "IDENTITY" or row["_operation"] not in ("EQUALS", "NOT_EQUALS"):
-            continue
-        if row["Identities"] and (not data.old_source or result.changes.get(row["_key"])):
+        if row["_key"] in concerned and row["_operation"] in ("EQUALS", "NOT_EQUALS"):
             held.setdefault((row["_key"], row["Value"].lower()), row)
-    biggest = sorted(held.values(), key=lambda r: (-r["Identities"], r["_label"].lower(), r["Value"].lower()))
-    if biggest:
-        title = ("Identities with the values that may change" if data.old_source
-                 else "Identities with the values the roles use")
-        charts.append(dashboard.Chart(title, "bar", [f"{r['_label']} '{r['Value']}'" for r in biggest[:12]],
-                                      [("Identities", [r["Identities"] for r in biggest[:12]],
-                                        dashboard.AMBER if data.old_source else dashboard.BLUE)]))
-    if data.value_map is not None and result.mapping:
-        states = ("New value", "Unchanged", REMOVED, "To define")
-        counts: dict[str, Counter] = defaultdict(Counter)
-        for row in result.mapping:
-            counts[row["Attribute"]][_mapping_state(row)] += 1
-        attributes = sorted(counts, key=lambda a: (-sum(counts[a].values()), a.lower()))[:12]
-        charts.append(dashboard.Chart("New values, by attribute", "stacked", attributes,
-                                      [(state, [counts[a][state] for a in attributes], colour)
-                                       for state, colour in zip(states, (dashboard.BLUE, dashboard.GREY,
-                                                                         dashboard.AMBER, dashboard.RED),
-                                                                strict=True)
-                                       if any(counts[a][state] for a in attributes)]))
-    elif any(row["Check"] != NOT_CHECKED for row in result.values):
-        states = {"Held by identities": dashboard.GREEN, "Another format": dashboard.AMBER,
-                  NOT_HELD: dashboard.RED}
-        counts = defaultdict(Counter)
-        seen = set()
-        for row in result.values:
-            if row["Check"] == NOT_CHECKED or (row["_key"], row["Value"].lower()) in seen:
-                continue
-            seen.add((row["_key"], row["Value"].lower()))
-            if row["Check"] != NOT_HELD:
-                counts[row["_label"]]["Held by identities"] += 1
-            else:
-                counts[row["_label"]]["Another format" if row["Close values held"] else NOT_HELD] += 1
-        attributes = sorted(counts, key=lambda a: (-sum(counts[a].values()), a.lower()))[:12]
-        charts.append(dashboard.Chart("Values in the criteria, by attribute", "stacked", attributes,
-                                      [(state, [counts[a][state] for a in attributes], colour)
-                                       for state, colour in states.items()
-                                       if any(counts[a][state] for a in attributes)]))
-    kinds = Counter()
-    for unit in result.units:
-        if unit.kind != ROLE:
-            continue
-        membership = _membership(unit)
-        kind = ("With dimensions" if membership.startswith("dimensions") else "Identity list"
-                if membership.startswith("identity list") else "Requested or by hand"
-                if membership.startswith("none") else "Criteria")
-        kinds[kind + (", disabled" if not unit.enabled else "")] += 1
-    labels = sorted(kinds, key=lambda k: (-kinds[k], k))
-    if labels:
-        charts.append(dashboard.Chart("Roles, by membership", "doughnut", labels,
-                                      [("Roles", [kinds[label] for label in labels], "")]))
-    if result.new_criteria:
-        statuses = Counter(row["Status"] for row in result.new_criteria)
-        labels = [status for status in (TO_UPDATE, TO_COMPLETE, BY_HAND, UNCHANGED) if statuses[status]]
-        charts.append(dashboard.Chart("Criteria with the new values", "doughnut", labels,
-                                      [("Roles and dimensions", [statuses[s] for s in labels], "")]))
-    fewer = Counter()
-    for row in result.suggestions:
-        fewer[row["Suggestion"]] += row["Roles fewer"]
-    kinds_found = [kind for kind in SUGGESTIONS if fewer[kind]]
-    if kinds_found:
-        charts.append(dashboard.Chart("Roles fewer, by suggestion", "bar", kinds_found,
-                                      [("Roles fewer", [fewer[kind] for kind in kinds_found],
-                                        dashboard.GREEN)]))
+    measure = "Identities" if result.identities is not None else "Roles"
+    top = sorted((row for row in held.values() if _count(row[measure])),
+                 key=lambda r: (-_count(r[measure]), r["_label"].lower(), r["Value"].lower()))[:12]
+    if top:
+        title = "The values with the most people" if measure == "Identities" else \
+            "The values used by the most roles"
+        charts.append(dashboard.Chart(
+            title, "bar", [f"{_hr_name(r['Attribute'], result.data)} '{r['Value']}'" for r in top],
+            [("People" if measure == "Identities" else "Roles", [r[measure] for r in top], dashboard.BLUE)]))
     return charts
 
 
 def _steps(result: Result) -> list[dict]:
-    """What to do, who does it, and where the details are: the first table of the Dashboard."""
+    """The next steps, in a few lines: who does what."""
     data, steps = result.data, []
 
-    def add(who: str, what: str, where: str) -> None:
-        steps.append({"#": len(steps) + 1, "Who": who, "What to do": what, "Where": where})
+    def add(who: str, what: str) -> None:
+        steps.append({"#": len(steps) + 1, "Who": who, "What to do": what})
 
     to_give = _to_give(result)
     if to_give:
-        attributes = Counter(row["Attribute"] for row in to_give)
-        listed = ", ".join(f"{name}: {count}" for name, count in attributes.most_common())
-        add("HR team", f"Give the new value of {len(to_give)} value(s) the roles use ({listed}), in the "
-            "column New value of value-mapping.csv: the same value when it does not change, several "
-            f"separated by |, {REMOVED} when it no longer exists. Then run again with --value-map.",
-            "value-mapping.csv; sheet Values")
-    other, gone = {}, {}
-    for row in result.not_held:
-        target = other if row["Close values held"] else gone
-        target.setdefault((row["_key"], row["Value"].lower()), row)
-    if other:
-        examples = [f"{r['_label']} '{r['Value']}' (held as {r['Close values held'].split(', ')[0]})"
-                    for r in other.values()]
-        names = sorted({name for r in other.values() for name in r["Role names"].split("\n")}, key=str.lower)
-        add("Migration team", f"Correct {len(other)} value(s) the identities have in another format: "
-            f"{_listed(examples, 3)}; in {len(names)} role(s): {_listed(names)}.",
-            "Values: Close values held")
-    if gone:
-        examples = [f"{r['_label']} {r['Operation']} '{r['Value']}'" for r in gone.values()]
-        add("Migration team", f"Check {len(gone)} value(s) no identity has: {_listed(examples, 4)}. An old "
-            "value to remove from the criteria, or one still to come?", "Values: Check")
-    statuses = defaultdict(list)
-    for row in result.new_criteria:
-        statuses[row["Status"]].append(row["Role"])
-    if statuses[TO_UPDATE]:
-        add("Migration team", f"Apply the new criteria of {len(statuses[TO_UPDATE])} role(s) and "
-            "dimension(s) when the new source gives the new values: one JSON Patch each in new-criteria/ "
-            "(PATCH /roles/{id}, path /membership/criteria).", "New criteria; new-criteria/")
-    if statuses[TO_COMPLETE]:
-        add("Migration team", f"Complete the criteria of {len(statuses[TO_COMPLETE])} role(s) and "
-            f"dimension(s) once their values are given: {_listed(statuses[TO_COMPLETE])}.", "New criteria")
-    if statuses[BY_HAND]:
-        add("Migration team", f"Rewrite by hand the criteria of {len(statuses[BY_HAND])} role(s): every "
-            f"value of one of their criteria is removed: {_listed(statuses[BY_HAND])}.", "New criteria")
+        add("HR team", f"Give the new value of the {len(to_give)} value(s) the roles use, in "
+            "value-mapping.csv (column New value): the same value if it does not change, several separated "
+            f"by |, {REMOVED} if it no longer exists.")
+    missing = {(row["_key"], row["Value"].lower()) for row in result.not_held}
+    if missing:
+        add("Migration team", f"Check the {len(missing)} value(s) the roles use that no one has today: an "
+            "old value, or another format (sheet Values, column Close values held).")
+    statuses = Counter(row["Status"] for row in result.new_criteria)
+    found = _readers(result, set(_concerned(result)))
+    if data.value_map is None and found:
+        add("Migration team", f"Once the values are given, run again with --value-map: the criteria of the "
+            f"{len(found)} role(s) are rewritten with them, ready to apply.")
+    elif statuses[TO_UPDATE] or statuses[TO_COMPLETE] or statuses[BY_HAND]:
+        waiting = statuses[TO_COMPLETE] + statuses[BY_HAND]
+        add("Migration team", f"Apply the new criteria of {statuses[TO_UPDATE]} role(s) (sheet New criteria, "
+            "JSON in new-criteria/)" + (f"; {waiting} wait for values still to give or to rewrite by hand"
+                                       if waiting else "") + ".")
     direct = [unit.name for unit in result.units if any(
         result.changes.get(key_of(leaf), "").startswith("read from") for leaf in leaves(unit.node))]
     if direct:
-        add("Migration team", f"Rewrite on the new source the criteria of {len(direct)} role(s) that read "
-            f"{data.old_source} directly (account attributes or entitlements): {_listed(direct)}. The "
-            "migration command proposes them.", "Roles: Changes with the migration")
-    unread = [unit for unit in result.units if unit.node is not None and unit.not_evaluated
-              and result.identities is not None]
-    if unread:
-        reasons = ", ".join(dict.fromkeys(unit.not_evaluated for unit in unread))
-        add("Migration team", f"Check {len(unread)} role(s) whose identities were not counted ({reasons}): "
-            f"{_listed([unit.name for unit in unread])}.", "Roles: Notes")
-    if result.identities:
-        left = result.identities - (result.selected or 0)
-        if left:
-            add("Migration team", f"{left} of {result.identities} identities are selected by no enabled "
-                "role: check that they need none, or that a role misses their value.", "Values without role")
-    if result.suggestions:
-        removed = sum(row["Roles fewer"] for row in result.suggestions
-                      if row["Suggestion"] in (NOTHING, DISABLED, NOBODY, COVERED))
+        add("Migration team", f"Rewrite the {len(direct)} role(s) that read {data.old_source} directly: "
+            f"{_listed(direct, 4)} (sheet Roles).")
+    if result.saved:
         roles = sum(unit.kind == ROLE for unit in result.units)
-        info = sum(not row["Roles fewer"] for row in result.suggestions)
-        add("Role owners", f"Review the {len(result.suggestions)} suggestion(s) to have fewer roles: "
-            f"{result.saved} roles fewer ({removed} deleted, {result.saved - removed} merged), from {roles} "
-            f"to {roles - result.saved}" + (f"; {info} for information only" if info else "") + ". Check "
-            "the owners, who can request the roles, their segments and certifications first.",
-            "Optimization")
-    if not steps:
-        add("Migration team", "Nothing to do: every value the roles use is held by identities, and no "
-            "suggestion.", "")
+        add("Role owners", f"Review the ways to have fewer roles: from {roles} to {roles - result.saved} "
+            "(sheet Optimization).")
     return steps
 
 
 def _blocks(result: Result) -> list[dashboard.Block]:
     data = result.data
-    blocks = [dashboard.Block("What to do", _steps(result), {"#": 1, "Who": 2, "What to do": 9, "Where": 4},
-                              fills={"Who": WHO_FILLS})]
+    blocks = []
+    impacts = _impacts(result)
+    if impacts:
+        title = (f"How the change of {data.old_source} impacts us, attribute by attribute" if data.old_source
+                 else "The attributes the roles depend on")
+        spans = {"Attribute": 3, "Comes from": 4, "Values the roles use": 2, "Roles": 2,
+                 "People in these roles": 2, "Values to give": 3}
+        blocks.append(dashboard.Block(title, impacts, spans, note=WHY))
     users = _users(result)
+
+    def used_by(row: dict) -> str:
+        return _listed(users[(row["Attribute"].lower(), row["Value"].lower())])
+
     to_give = sorted(_to_give(result), key=lambda r: (-_count(r["Identities"]), r["Attribute"].lower(),
                                                       r["Value"].lower()))
     changed = sorted((row for row in result.mapping if _mapping_state(row) in ("New value", REMOVED)),
                      key=lambda r: (-_count(r["Identities"]), r["Attribute"].lower(), r["Value"].lower()))
-    def used_by(row: dict) -> str:
-        return _listed(users[(row["Attribute"].lower(), row["Value"].lower())])
-
     if to_give:
-        rows = [{"Attribute": r["Attribute"], "Value": r["Value"], "Roles": r["Roles"],
-                 "Identities": r["Identities"], "Used by": used_by(r)} for r in to_give[:TOP]]
+        rows = [{"Attribute": _hr_name(r["Attribute"], data), "Value": r["Value"],
+                 "People with it": r["Identities"], "Roles": r["Roles"], "Used by": used_by(r)}
+                for r in to_give[:TOP]]
         blocks.append(dashboard.Block(
-            "Values for the HR team to give", rows,
-            {"Attribute": 3, "Value": 3, "Roles": 1, "Identities": 2, "Used by": 7},
-            note=_first(len(to_give), "values", "held by the most identities") + ": value-mapping.csv has "
-                 "them all, with the column to fill."))
+            "The values to give", rows, {"Attribute": 3, "Value": 3, "People with it": 2, "Roles": 1,
+                                         "Used by": 7},
+            note=_first(len(to_give), "values", "with the most people")
+            + ": value-mapping.csv has them all."))
     elif changed:
-        rows = [{"Attribute": r["Attribute"], "Value": r["Value"], "New value": r["New value"],
-                 "Roles": r["Roles"], "Identities": r["Identities"], "Used by": used_by(r)}
-                for r in changed[:TOP]]
+        rows = [{"Attribute": _hr_name(r["Attribute"], data), "Value": r["Value"],
+                 "New value": r["New value"], "People with it": r["Identities"], "Roles": r["Roles"],
+                 "Used by": used_by(r)} for r in changed[:TOP]]
         blocks.append(dashboard.Block(
-            "New values", rows, {"Attribute": 3, "Value": 2, "New value": 2, "Roles": 1, "Identities": 2,
-                                 "Used by": 6},
-            note=_first(len(changed), "values that change", "held by the most identities") + "."))
-    if data.old_source and result.changing:
-        labels = {row["_key"]: row["_label"] for row in result.values}
-        suggested = {row["Role"]: row["Suggestions"] for row in result.roles}
-        status = {row["Role"]: row["Status"] for row in result.new_criteria}
-        affected = sorted(result.changing, key=lambda u: (-len(u.members) if u.members is not None else 1,
-                                                          u.name.lower()))
-        rows = []
-        for unit in affected[:TOP]:
-            keys = dict.fromkeys(key for key in map(key_of, leaves(unit.node)) if result.changes.get(key))
-            row = {"Role": unit.name, "Identities": len(unit.members) if unit.members is not None else "",
-                   "Depends on": "\n".join(labels.get(key, key[2]) for key in keys)}
-            if data.value_map is not None:
-                row["New criteria"] = status.get(unit.name, "")
-            # the kind of each suggestion only: the Roles and Optimization sheets name the other roles
-            row["Suggestions"] = "\n".join(dict.fromkeys(
-                line.split(" (with ")[0] for line in suggested.get(unit.name, "").split("\n") if line))
-            rows.append(row)
-        spans = {"Role": 4, "Identities": 2, "Depends on": 4, "New criteria": 2,
-                 "Suggestions": 4 if data.value_map is not None else 6}
-        blocks.append(dashboard.Block(
-            f"Roles most affected by the migration of {data.old_source}", rows, spans,
-            note=_first(len(result.changing), "roles and dimensions whose criteria read attributes whose "
-                        "values may change", "selecting the most identities") + ".",
-            fills={"New criteria": STATUS_FILLS}))
-    if result.suggestions:
-        rows = []
-        for kind in SUGGESTIONS:
-            found = [row for row in result.suggestions if row["Suggestion"] == kind]
-            if not found:
-                continue
-            names = {name for row in found
-                     for name in row["Role names"].split("\n")[:1 if kind == COVERED else None]}
-            rows.append({"Suggestion": kind, "Roles concerned": len(names),
-                         "Roles fewer": sum(row["Roles fewer"] for row in found), "What to do": ACTIONS[kind],
-                         "Basis": found[0]["Basis"]})
-        roles = sum(unit.kind == ROLE for unit in result.units)
-        rows.append({"Suggestion": "Total", "Roles concerned": "", "Roles fewer": result.saved,
-                     "What to do": f"{roles} roles today, {roles - result.saved} if every suggestion is "
-                                   "applied.", "Basis": ""})
-        blocks.append(dashboard.Block(
-            "Fewer roles", rows, {"Suggestion": 3, "Roles concerned": 2, "Roles fewer": 2, "What to do": 7,
-                                  "Basis": 2},
-            note="One line per kind of suggestion: the Optimization sheet has each one, with the roles and "
-                 "the proposed criteria.", fills={"Basis": BASIS_FILLS}))
-    if result.attributes:
-        giving = Counter(row["Attribute"].lower() for row in _to_give(result))
-        origin = "Changes with the migration" if data.old_source else "Comes from"
-        rows = [{"Attribute": row["_label"],
-                 origin: (row.get("Changes with the migration") or "no") if data.old_source
-                 else row["Computed from"] or row["Source"],
-                 "Roles": row["Roles"], "Values": row["Values in criteria"],
-                 "No identity has": row["Values no identity has"],
-                 "To give": giving[row["Attribute"].lower()] if row["Kind"] == KINDS["IDENTITY"] else "",
-                 "Identities with a value": row["Identities with a value"]} for row in result.attributes]
-        blocks.append(dashboard.Block(
-            "By attribute", rows, {"Attribute": 3, origin: 4, "Roles": 1, "Values": 2, "No identity has": 2,
-                                   "To give": 2, "Identities with a value": 2},
-            note="Values: the values the criteria compare it with; to give: those the HR team has still to "
-                 "give.", pdf=False))
+            "The new values", rows, {"Attribute": 3, "Value": 2, "New value": 2, "People with it": 2,
+                                     "Roles": 1, "Used by": 6},
+            note=_first(len(changed), "values that change", "with the most people") + "."))
+    steps = _steps(result)
+    if steps:
+        blocks.append(dashboard.Block("Next steps", steps, {"#": 1, "Who": 2, "What to do": 13},
+                                      fills={"Who": WHO_FILLS}))
     return blocks
 
 
 def build_dashboard(result: Result, title: str = "") -> dashboard.Dashboard:
+    """The workbook and the PDF. The Dashboard sheet, and the first pages of the PDF, are for the HR team: how
+    a change of the attribute values impacts the roles, the values to give, the next steps; the sheets have
+    the details, and the PDF the values the roles use."""
     data = result.data
-    roles = sum(unit.kind == ROLE for unit in result.units)
     sheets, _ = tables(result)
     fills = {"Check": CHECK_FILLS, "Basis": BASIS_FILLS, "Status": STATUS_FILLS}
     found = [dashboard.Table(name, rows, wide=WIDE, code=CODE, fills=fills,
                              red_positive={"Values no identity has"} if name == "Attributes" else set())
              for name, rows in sheets.items()]
-    sections = [
-        dashboard.Section("Attributes", sheets["Attributes"],
-                          _present(sheets["Attributes"], "Attribute", "Kind", "Computed from", "Roles",
-                                   "Values in criteria", "Values no identity has", "Identities with a value",
-                                   "Changes with the migration")),
-        dashboard.Section("Optimization", sheets["Optimization"],
-                          ["Suggestion", "Role names", "Roles fewer", "Basis", "Why", "Proposal"],
-                          note=f"{roles} roles today; {roles - result.saved} if every suggestion with roles "
-                               "fewer is applied."),
-        dashboard.Section("Values", sheets["Values"],
-                          _present(sheets["Values"], "Attribute", "Operation", "Value", "Roles", "Role names",
-                                   "Identities", "Check", "Close values held", "New value")),
-    ]
-    if "New criteria" in sheets:
-        sections.append(dashboard.Section("New criteria", sheets["New criteria"],
-                                          ["Role", "Status", "Values to define", "New criteria"]))
-    sections.append(dashboard.Section("Roles", sheets["Roles"],
-                                      ["Role", "Enabled", "Criteria", "Identities", "Suggestions"]))
+    sections = [dashboard.Section("The values the roles use", sheets["Values"],
+                                  _present(sheets["Values"], "Attribute", "Operation", "Value", "Roles",
+                                           "Role names", "Identities", "Check", "Close values held",
+                                           "New value"),
+                                  note="Identities: the people who have the value today.")]
     read = f"identities: {data.query}" if result.identities is not None else "identities not read"
+    default = f"How the {data.old_source} migration impacts our roles" if data.old_source else "Role analysis"
     return dashboard.Dashboard(
-        title or "Role analysis", dashboard.subtitle(data.origin, read), _kpis(result), _charts(result),
-        found, sections, READ_ME + [("Note", note) for note in [*data.notes, *result.notes]],
-        colours={HELD: dashboard.GREEN, NOT_HELD: dashboard.RED, NOT_CHECKED: dashboard.GREY,
-                 TO_UPDATE: dashboard.BLUE, TO_COMPLETE: dashboard.RED, BY_HAND: dashboard.AMBER,
-                 UNCHANGED: dashboard.GREY},
-        wide_pdf={"Role names", "Why", "Proposal", "Criteria", "Suggestions", "New criteria", "Computed from",
-                  "Close values held", "Values to define"},
-        alert=lambda row: row.get("Check") == NOT_HELD or row.get("Status") in (TO_COMPLETE, BY_HAND),
-        blocks=_blocks(result))
+        title or default, dashboard.subtitle(data.origin, read), _kpis(result), _charts(result), found,
+        sections, READ_ME + [("Note", note) for note in [*data.notes, *result.notes]],
+        wide_pdf={"Role names", "Close values held"},
+        alert=lambda row: row.get("Check") == NOT_HELD, blocks=_blocks(result))
 
 
 def write_outputs(result: Result, folder: str, formats=("xlsx", "pdf"), title: str = "",

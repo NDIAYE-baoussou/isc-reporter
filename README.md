@@ -1036,20 +1036,22 @@ value (*one role per department*), roles selecting one identity, and parts of th
 identity meets. The dashboard counts the roles today and after the suggestions. Before merging,
 check the owners, who can request the roles, their segments and certifications.
 
-The *Dashboard* sheet is the page to share. It starts with the key figures: the roles today and after
-the suggestions, the values no identity has (and how many are in another format), the values the HR
-team still has to give. Its charts show the roles per attribute, the values used by the most roles,
-the identities behind the values that may change, the new values by attribute, the roles by
-membership and the roles fewer by suggestion. Under the charts, five tables:
-- **What to do**, step by step, with who does it (HR team, Migration team, Role owners) and the sheet
-  with the details.
-- **Values for the HR team to give**, held by the most identities first, with the roles that use
-  each one.
-- **Roles most affected by the migration** (with `--old-source`), selecting the most identities first.
-- **Fewer roles**: one line per kind of suggestion, with the total.
-- **By attribute**: one line per attribute.
+The *Dashboard* sheet, and the first pages of the PDF, are made to present to the HR team **how the
+change of the attribute values impacts the roles**. With `--old-source`, it covers the attributes
+computed from that source; without it, every attribute the roles use.
+- **Four figures:** the attributes the roles use, the roles that depend on them, the people in these
+  roles, and the values the HR team still has to give.
+- **Two charts:** the people in the roles that depend on each attribute, and the values with the most
+  people.
+- **How the change impacts us, attribute by attribute:** where the value comes from in the HR source,
+  the values the roles use, the roles that depend on it, the people in these roles and the values to
+  give. Under it, why it matters: roles select people on these values at each identity refresh, so a
+  value that changes without the roles being updated takes these roles and their access away.
+- **The values to give**, with the most people first, and the roles that use each one.
+- **Next steps:** who does what (HR team, Migration team, Role owners), in a few lines.
 
-The PDF has the same tables after its charts, except the one per attribute.
+The PDF then lists every value the roles use. The details for the migration team stay in the
+sheets: Attributes, Values, Roles, Optimization, New criteria.
 
 Identities are selected as in `role-impact` (values compared ignoring case, a list of values: one
 of them), with the identities of each value as sets: thousands of roles over tens of thousands of

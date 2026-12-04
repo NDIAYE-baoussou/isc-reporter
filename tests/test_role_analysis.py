@@ -143,8 +143,9 @@ def test_suggestions_to_have_fewer_roles():
     assert roles["Legal Reader"].startswith("Covered by another role: 'Legal Team'")
     assert "Covers 'Legal Reader'" in roles["Legal Team"]
     assert roles["IT"].startswith("Same access (with 'Sales Desk')")
-    dashboard = ra.build_dashboard(result)
-    assert ("Roles after the suggestions", "5  (-7)") == dashboard.kpis[5][:2]
+    steps = ra.build_dashboard(result).blocks[-1].rows
+    assert steps[-1]["What to do"] == ("Review the ways to have fewer roles: from 12 to 5 (sheet "
+                                       "Optimization).")
     remote = ra.analyse(data(roles=[role("Remote", leaf("location", "Remote"), "vpn")]))
     assert suggestions(remote)[ra.NOBODY] == [("Remote", 1)]          # no close value: to delete
 
@@ -231,32 +232,31 @@ def test_only_the_values_from_the_old_source_are_to_define():
     assert {row["Attribute"] for row in with_map.to_define} == {"department"}
 
 
-def test_the_dashboard_says_what_to_do_and_sums_up(tmp_path):
+def test_the_dashboard_shows_the_hr_team_the_impact(tmp_path):
     from isc_reporter import dashboard
 
     report = ra.build_dashboard(ra.analyse(data(value_map={("department", "it"): ["DSI"]})))
-    assert ("Values no identity has", "2  (1 in another format)") == report.kpis[2][:2]
-    blocks = {block.title: block for block in report.blocks}
-    assert list(blocks) == ["What to do", "Values for the HR team to give", "Fewer roles", "By attribute"]
-    steps = blocks["What to do"].rows
-    assert [step["Who"] for step in steps] == ["HR team"] + ["Migration team"] * 4 + ["Role owners"]
-    assert steps[0]["What to do"].startswith("Give the new value of 8 value(s) the roles use (department: 4, "
-                                             "cloudLifecycleState: 3, jobCode: 1)")
-    assert steps[1]["What to do"] == ("Correct 1 value(s) the identities have in another format: jobCode "
-                                      "'000200' (held as '200' (2)); in 1 role(s): Payroll.")
-    assert steps[-1]["What to do"].startswith("Review the 12 suggestion(s) to have fewer roles: 7 roles "
-                                              "fewer (3 deleted, 4 merged), from 12 to 5")
-    give = blocks["Values for the HR team to give"].rows
-    assert give[0] == {"Attribute": "cloudLifecycleState", "Value": "active", "Roles": 5, "Identities": 3,
+    assert [kpi[:2] for kpi in report.kpis] == [
+        ("Attributes the roles use", "3"), ("Roles that depend on them", "11 of 11"),
+        ("People in these roles", "6 of 6"), ("Values still to give", "8")]
+    assert [block.title for block in report.blocks] == ["The attributes the roles depend on",
+                                                        "The values to give", "Next steps"]
+    impact = report.blocks[0].rows
+    assert impact[0] == {"Attribute": "Department", "Comes from": "-", "Values the roles use": 5, "Roles": 8,
+                         "People in these roles": 6, "Values to give": 4}                 # IT is given
+    assert [row["Attribute"] for row in impact] == ["Department", "Lifecycle state", "Job code"]
+    assert report.blocks[0].note == ra.WHY
+    give = report.blocks[1].rows
+    assert give[0] == {"Attribute": "Lifecycle state", "Value": "active", "People with it": 3, "Roles": 5,
                        "Used by": "Active staff, Finance A, Finance B, Legal Reader, Staff"}
-    assert ("department", "IT") not in {(row["Attribute"], row["Value"]) for row in give}     # given: DSI
-    fewer = blocks["Fewer roles"].rows
-    assert fewer[-1]["What to do"] == "12 roles today, 5 if every suggestion is applied."
-    assert sum(row["Roles fewer"] for row in fewer[:-1]) == fewer[-1]["Roles fewer"] == 7
-    assert not blocks["By attribute"].pdf and all(block.pdf for block in report.blocks[:-1])
-    assert [chart.title for chart in report.charts][2:6] == [
-        "Identities with the values the roles use", "New values, by attribute", "Roles, by membership",
-        "Criteria with the new values"]
+    assert ("Department", "IT") not in {(row["Attribute"], row["Value"]) for row in give}
+    steps = report.blocks[2].rows
+    assert [step["Who"] for step in steps] == ["HR team", "Migration team", "Migration team", "Role owners"]
+    assert steps[0]["What to do"].startswith("Give the new value of the 8 value(s) the roles use")
+    assert [chart.title for chart in report.charts] == ["People in the roles that depend on each attribute",
+                                                        "The values with the most people"]
+    assert report.charts[0].series[0][1] == [6, 4, 0]
+    assert [section.title for section in report.sections] == ["The values the roles use"]
 
     sheet = load_workbook(dashboard.write_xlsx(report, str(tmp_path / "r.xlsx")))["Dashboard"]
     cells: dict = {}
@@ -264,14 +264,13 @@ def test_the_dashboard_says_what_to_do_and_sums_up(tmp_path):
         for cell in row:
             if cell.value is not None:
                 cells.setdefault(cell.value, cell)                         # the first one
-    title = cells["What to do"]                                            # under the charts
-    assert title.row > 4 + 2 * 3 + 4 * 18 and title.column == 2
+    title = cells["The attributes the roles depend on"]                    # under the charts
+    assert title.row > 4 + 3 + 18 and title.column == 2
     assert cells["HR team"].fill.fgColor.rgb.endswith(ra.WHO_FILLS["HR team"])
-    assert sheet.row_dimensions[cells["HR team"].row].height >= 3 * 15        # the long step on 3 lines
-    assert {"Values for the HR team to give", "Fewer roles", "By attribute"} <= set(cells)
+    assert {"The values to give", "Next steps", ra.WHY} <= set(cells)
 
 
-def test_the_roles_most_affected_by_the_migration():
+def test_the_dashboard_of_a_migration():
     profile = {"id": "employees", "name": "Employees", "authoritativeSource": {"id": HR, "name": "HR System"},
                "identityAttributeConfig": {"attributeTransforms": [{"identityAttributeName": "department",
                                                                     "transformDefinition": {
@@ -280,14 +279,21 @@ def test_the_roles_most_affected_by_the_migration():
                                                                             "sourceName": "HR System",
                                                                             "attributeName": "dept"}}}]}}
     report = ra.build_dashboard(ra.analyse(data(profiles=[profile], old_source="HR System",
-                                                sources={HR: "HR System"})))
-    block = next(b for b in report.blocks if b.title == "Roles most affected by the migration of HR System")
-    assert block.rows[0] == {"Role": "Staff", "Identities": 3, "Depends on": "department",
-                             "Suggestions": "Same identities\nCondition always met"}
-    assert report.kpis[3][:2] == ("Roles depending on HR System", "9")
-    assert report.charts[2].title == "Identities with the values that may change"
-    assert set(report.charts[2].categories) == {"department 'Finance'", "department 'Legal'",
-                                                 "department 'IT'", "department 'Sales'"}
+                                                sources={HR: "HR System"},
+                                                labels={"department": "Department"})))
+    assert report.title == "How the HR System migration impacts our roles"
+    assert [kpi[:2] for kpi in report.kpis][:2] == [("Attributes from HR System the roles use", "1"),
+                                                    ("Roles that depend on them", "8 of 11")]
+    block = report.blocks[0]
+    assert block.title == "How the change of HR System impacts us, attribute by attribute"
+    assert block.rows == [{"Attribute": "Department", "Comes from": "HR System: dept",
+                           "Values the roles use": 5, "Roles": 8, "People in these roles": 6,
+                           "Values to give": 5}]
+    assert set(report.charts[1].categories) == {               # only the values that may change
+        "Department 'Finance'", "Department 'Legal'", "Department 'IT'", "Department 'Sales'"}
+    without = ra.build_dashboard(ra.analyse(data(identities=None)))
+    assert without.kpis[2][:2] == ("People in these roles", "not counted")
+    assert without.charts[0].title == "Roles that depend on each attribute"
 
 
 def test_read_value_map(tmp_path):
