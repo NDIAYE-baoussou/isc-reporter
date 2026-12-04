@@ -41,6 +41,29 @@ def test_the_page_of_all_the_configuration(tmp_path):
     assert garden["target"] == {"profile": 0, "state": "gardenLeave"}
 
 
+def test_without_its_script_the_page_shows_the_summary_and_the_points_to_check(tmp_path):
+    """The previews of Teams, SharePoint and OneDrive do not run the script of the page: they show the summary
+    of each area and every point to check, written in the page, and no search (it would not work)."""
+    from isc_reporter import html_page
+
+    doc = demo.sample_config_doc()
+    doc.areas[0].checks.append(config_doc.point("Warning", "sources", "<b>HR</b>", "Odd & rare", "a\nb", {}))
+    text = config_doc.render(config_doc.page_data(doc))
+    shown = text[:text.index('<script id="data"')]                           # what shows without the script
+    overview = shown[shown.index('<section id="overview"'):shown.index("</section>")]
+    assert html_page.NO_SCRIPT in shown and '<div class="finder" id="finder" hidden>' in shown
+    data = embedded(text)
+    for area in data["areas"]:
+        assert f"<h2>{area['label']}</h2>" in overview
+        assert f'<span class="pill warn">{area["warnings"]} warning(s)</span>' in overview
+    assert "<dt>12,900</dt><dd>runs</dd>" in overview
+    rows = re.findall(r"<tr>(.*?)</tr>", overview[overview.index("<tbody>"):], re.S)
+    assert len(rows) == len(data["checks"]) and len(rows) > 20
+    assert ('<td><span class="pill warn">Warning</span></td><td>Sources</td><td>&lt;b&gt;HR&lt;/b&gt;</td>'
+            "<td>Odd &amp; rare</td><td>a\nb</td>") in overview                 # escaped
+    assert '$("finder").hidden = false;' in text                             # the script shows the search
+
+
 def test_every_link_of_the_pages_leads_somewhere():
     """The names the pages give to what they link (see their LINKS) are those the index knows."""
     doc = demo.sample_config_doc()

@@ -105,7 +105,7 @@ tr.pick { cursor: pointer; }
     <h1>__TITLE__</h1>
     <p class="sub" id="subtitle"></p>
   </div>
-  <div class="finder">
+  <div class="finder" id="finder" hidden>
     <input id="search" type="search" autocomplete="off" aria-label="Search the configuration" aria-controls="results"
            placeholder="Search: a source, an attribute, a transform, a state, a role, a workflow… (press /)">
     <div id="results" role="listbox" hidden></div>
@@ -113,7 +113,7 @@ tr.pick { cursor: pointer; }
 </header>
 <nav class="areas" id="areas" aria-label="Areas"></nav>
 <main>
-  <section id="overview" aria-label="Overview"></section>
+  <section id="overview" aria-label="Overview"><!--__STATIC__--></section>
   <div id="frames"></div>
 </main>
 <div class="toast" id="toast" role="status" hidden></div>
@@ -338,6 +338,7 @@ tr.pick { cursor: pointer; }
 
   // -- start -----------------------------------------------------------------------------------------------
 
+  $("finder").hidden = false;              // without the script, the page shows no search (it would not work)
   var areas = DATA.areas.filter(function (a) { return a.html; }).length;
   $("subtitle").textContent = DATA.subtitle + " · " + areas + " area(s) · " + DATA.index.length.toLocaleString() +
     " objects to search";

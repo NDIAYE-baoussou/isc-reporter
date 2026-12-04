@@ -3,6 +3,10 @@
 var UI = (function () {
   "use strict";
 
+  // The script runs: the note for viewers that do not run it goes (see html_page.NO_SCRIPT).
+  var noScript = document.getElementById("no-script");
+  if (noScript) noScript.parentNode.removeChild(noScript);
+
   function el(tag, props) {
     var node = document.createElement(tag);
     Object.keys(props || {}).forEach(function (key) {

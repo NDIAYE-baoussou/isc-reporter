@@ -21,6 +21,12 @@
   }
 }
 
+/* What a viewer that does not run the script shows first (Teams, SharePoint, OneDrive previews). */
+.no-script {
+  flex: 0 0 auto; padding: 10px 20px; border-bottom: 1px solid var(--amber-line); background: var(--amber-bg);
+  color: var(--amber-ink); font-size: 13.5px;
+}
+
 /* -- pills, tags and counts ------------------------------------------------------------------------ */
 
 .pill {

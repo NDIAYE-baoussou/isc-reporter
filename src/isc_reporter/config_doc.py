@@ -11,6 +11,7 @@ the others are still written. Changes nothing.
 
 from __future__ import annotations
 
+import html
 import json
 import logging
 import os
@@ -282,10 +283,53 @@ def page_data(doc: ConfigDoc, title: str = "") -> dict:
             "index": index, "checks": checks}
 
 
+def static_overview(data: dict) -> str:
+    """The overview as plain HTML, for the viewers that show the page without running its script (the
+    previews of Teams, SharePoint, OneDrive and some mail clients): the summary of each area and the points
+    to check. The script replaces it with the interactive overview."""
+    def cell(text) -> str:
+        return f"<td>{html.escape(str(text))}</td>"
+
+    def number(value) -> str:
+        return f"{value:,}" if isinstance(value, int) else str(value)
+
+    out = ['<p class="lead">The summary of each area and the points to check. The areas, the links between '
+           "them and the search need the script of the page: open the file in a browser for them.</p>",
+           '<div class="cards">']
+    for area in data["areas"]:
+        out.append(f'<article class="card"><h2>{html.escape(area["label"])}</h2>')
+        if area["html"]:
+            counts = "".join(f"<dt>{html.escape(number(value))}</dt><dd>{html.escape(str(name))}</dd>"
+                             for name, value in area["counts"])
+            out.append(f"<dl>{counts}</dl>")
+            tone = "warn" if area["warnings"] else "ok"
+            pills = [f'<span class="pill {tone}">{area["warnings"]} warning(s)</span>']
+            if area["info"]:
+                pills.append(f'<span class="pill info">{area["info"]} information</span>')
+            out.append(f'<div class="pills">{"".join(pills)}</div>')
+        else:
+            out.append(f'<p class="missing">{html.escape(area["note"])}</p>')
+        out.append("</article>")
+    out.append('</div>\n<h2 class="section">Points to check</h2>')
+    columns = ["Severity", "Area", "Object", "Check", "Details"]
+    if not data["checks"]:
+        out.append('<p class="empty">Nothing to check.</p>')
+        return "\n".join(out)
+    out.append('<div class="table-wrap"><table><thead><tr>' + "".join(f"<th>{c}</th>" for c in columns)
+               + "</tr></thead><tbody>")
+    for check in data["checks"]:
+        tone = "warn" if check["Severity"] == WARNING else "info"
+        severity = f'<td><span class="pill {tone}">{html.escape(check["Severity"])}</span></td>'
+        out.append("<tr>" + severity + "".join(cell(check[c]) for c in columns[1:]) + "</tr>")
+    out.append("</tbody></table></div>")
+    return "\n".join(out)
+
+
 def render(data: dict) -> str:
     """The page with *data* embedded (see :func:`isc_reporter.html_page.render`): each area's page is a text
-    of the data, so it cannot end the script element either."""
-    return html_page.render(TEMPLATE, data, data.get("title", ""))
+    of the data, so it cannot end the script element either. Without its script, the page shows
+    :func:`static_overview`."""
+    return html_page.render(TEMPLATE, data, data.get("title", ""), static=static_overview(data))
 
 
 def write_html(path: str, doc: ConfigDoc, title: str = "") -> str:

@@ -5,6 +5,12 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- The interactive HTML pages (`doc`, `source-doc`, `mappings`, `lifecycle`, `workflow-doc`) showed an
+  empty page in the previews of Teams, SharePoint and OneDrive, which do not run the script of an HTML
+  file. They now say so at the top, with what to do (download the file and open it in a browser), and
+  `doc` shows the summary of each area and every point to check without its script. The search box only
+  shows when it works.
+
 ## [0.12.1] - 2026-12-03
 
 - Role criteria with **a list of values** (`"values": ["000200", "000017"]`, `stringValue` null, as ISC

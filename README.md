@@ -508,6 +508,12 @@ from the token, for example) is left out with the reason, and the others are sti
 tenant, a snapshot read with `--from` is quicker: it is read once for all the areas, but holds neither
 the live status of the sources nor the runs of the workflows.
 
+**Shared in Teams, SharePoint or OneDrive**: their previews show an HTML file without running its
+script, so the areas, the links and the search do not work there. The page then says so, and shows the
+summary of each area and every point to check. To browse it, download the file (*Download* in Teams)
+and open it in Edge, Chrome or Firefox. The interactive pages of `source-doc`, `mappings`, `lifecycle`
+and `workflow-doc` say so too; their Word, PDF and Excel versions read in the previews as they are.
+
 ### Identity attribute mappings
 
 ![Identity attribute mappings](https://raw.githubusercontent.com/NDIAYE-baoussou/isc-reporter/main/docs/images/profiles.png)
