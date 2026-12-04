@@ -52,13 +52,15 @@ class Table:
 class Section:
     """One PDF table: a subset of a table's columns. A *figure*, called with the width and the height
     available, returns a reportlab drawing shown above the table (no table without *columns*); *note* is
-    a line of text between them."""
+    a line of text between them. *wide*: the columns sharing the free width, instead of the dashboard's (a
+    dict: by their weight)."""
 
     title: str
     rows: list[dict]
     columns: list[str]
     figure: Callable[[float, float], object] | None = None
     note: str = ""
+    wide: set | dict | None = None
 
 
 @dataclass
@@ -67,6 +69,28 @@ class Sheet:
 
     name: str
     write: Callable[[object, object], None]
+
+
+#: The columns of the Dashboard sheet a :class:`Block` can use, and their width (in characters).
+GRID_COLUMNS, GRID_WIDTH = 16, 11
+
+
+@dataclass
+class Block:
+    """A summary table on the Dashboard sheet, below the charts, to read at a glance (the sheets have the
+    details); in the PDF too, after the charts, unless *pdf* is False. Each column takes *spans* columns of
+    the grid (:data:`GRID_COLUMNS` in all, 2 by default); *fills* colours the cells of a column by value."""
+
+    title: str
+    rows: list[dict]
+    spans: dict[str, int] = field(default_factory=dict)
+    note: str = ""
+    fills: dict = field(default_factory=dict)          # column -> {exact value: background hex}
+    pdf: bool = True
+
+    @property
+    def columns(self) -> list[str]:
+        return list(self.rows[0]) if self.rows else []
 
 
 @dataclass
@@ -82,6 +106,7 @@ class Dashboard:
     wide_pdf: set = field(default_factory=set)         # PDF columns sharing the free width
     alert: Callable[[dict], bool] | None = None        # PDF rows shown in red
     sheets: list[Sheet] = field(default_factory=list)  # drawn by the report, after the Dashboard sheet
+    blocks: list[Block] = field(default_factory=list)  # summary tables, below the charts
 
     @property
     def percent(self) -> set:
@@ -142,6 +167,8 @@ def _formats(book) -> dict:
         "code": book.add_format({"valign": "top", "font_name": "Consolas"}),
         "top": book.add_format({"valign": "top"}),
         "bold": book.add_format({"bold": True}),
+        "block_title": book.add_format({"bold": True, "font_size": 13, "font_color": "#" + DARK,
+                                        "valign": "vcenter"}),
         "red": book.add_format({"font_color": "#C62828", "bold": True}),
         "green": book.add_format({"font_color": "#2E7D32"}),
         "grey": book.add_format({"font_color": "#757575"}),
@@ -153,7 +180,7 @@ def _formats(book) -> dict:
 def _dashboard_sheet(book, sheet, chart_data, dashboard: Dashboard, fmt) -> None:
     sheet.hide_gridlines(2)
     sheet.set_column(0, 0, 2)
-    sheet.set_column(1, 16, 11)
+    sheet.set_column(1, GRID_COLUMNS, GRID_WIDTH)
     sheet.write(0, 1, dashboard.title, fmt["title"])
     sheet.write(1, 1, dashboard.subtitle, fmt["subtitle"])
     for index, (label, value, colour) in enumerate(dashboard.kpis):
@@ -181,6 +208,65 @@ def _dashboard_sheet(book, sheet, chart_data, dashboard: Dashboard, fmt) -> None
         data_row = last + 3
     chart_data.set_column(0, 0, 45)
     chart_data.set_column(1, 4, 12)
+    _blocks(book, sheet, dashboard.blocks, first_chart_row + (len(dashboard.charts) + 1) // 2 * 18, fmt)
+
+
+def _blocks(book, sheet, blocks: list[Block], row: int, fmt) -> None:
+    """The summary tables, one under the other from *row*: a title, a note, a header and the rows, each
+    column over its span of the grid; the rows are as tall as their longest text."""
+    styles: dict[str, object] = {}
+
+    def style(fill: str = "", bold: bool = False):
+        key = f"{fill}-{bold}"
+        if key not in styles:
+            styles[key] = book.add_format({"text_wrap": True, "valign": "top", "align": "left", "bold": bold,
+                                           "bottom": 1, "bottom_color": "#CFD8DC",
+                                           **({"bg_color": "#" + fill} if fill else {})})
+        return styles[key]
+
+    def cell(at: int, col: int, span: int, value, cell_format) -> None:
+        value = "" if value is None else value
+        if span > 1:
+            sheet.merge_range(at, col, at, col + span - 1, value, cell_format)
+        else:
+            sheet.write(at, col, value, cell_format)
+
+    for block in blocks:
+        sheet.set_row(row, 22)
+        sheet.merge_range(row, 1, row, GRID_COLUMNS, block.title, fmt["block_title"])
+        row += 1
+        if block.note:
+            sheet.merge_range(row, 1, row, GRID_COLUMNS, block.note, fmt["subtitle"])
+            row += 1
+        if not block.rows:
+            sheet.write(row, 1, "None.", fmt["grey"])
+            row += 2
+            continue
+        spans = [block.spans.get(column, 2) for column in block.columns]
+        col = 1
+        for column, span in zip(block.columns, spans, strict=True):
+            cell(row, col, span, column, fmt["header"])
+            col += span
+        sheet.set_row(row, 15 * max(_lines(c, s) for c, s in zip(block.columns, spans, strict=True)) + 3)
+        row += 1
+        for values in block.rows:
+            col = 1
+            for column, span in zip(block.columns, spans, strict=True):
+                value = values.get(column)
+                cell(row, col, span, value, style(block.fills.get(column, {}).get(value, ""),
+                                                  bold=column == block.columns[0]))
+                col += span
+            sheet.set_row(row, 15 * max(_lines(values.get(c), s) for c, s in zip(block.columns, spans,
+                                                                                strict=True)) + 3)
+            row += 1
+        row += 1
+
+
+def _lines(value, span: int) -> int:
+    """How many lines a text takes in *span* columns of the grid: a little more than the characters they
+    hold, rather than a text cut (Excel does not fit the height of merged cells to their text)."""
+    room = int((span * GRID_WIDTH + span - 1) * 0.85)
+    return sum(max(1, -(-len(part) // room)) for part in str("" if value is None else value).split("\n"))
 
 
 #: Up to this count, the axis of a bar chart goes one by one.
@@ -362,7 +448,10 @@ def write_pdf(dashboard: Dashboard, path: str, max_rows: int = 500) -> str:
         story.append(chart_grid)
 
     percent = dashboard.percent
-    for section in dashboard.sections:
+    summaries = [Section(block.title, block.rows, block.columns, note=block.note,
+                         wide={c: block.spans[c] for c in block.columns if block.spans.get(c, 2) >= 4})
+                 for block in dashboard.blocks if block.pdf]
+    for section in summaries + dashboard.sections:
         rows, columns = section.rows, section.columns
         figure = section.figure(usable, page[1] - margin - 14 * mm - 70) if section.figure else None
         room = figure.height + 40 if figure is not None else 60 * mm
@@ -378,7 +467,8 @@ def write_pdf(dashboard: Dashboard, path: str, max_rows: int = 500) -> str:
             continue
         if len(rows) > max_rows:
             story.append(Paragraph(escape(f"First {max_rows} of {len(rows)}; the Excel file has all."), grey))
-        widths = _pdf_widths(columns, rows[:200], usable, dashboard.wide_pdf, percent)
+        wide = dashboard.wide_pdf if section.wide is None else section.wide
+        widths = _pdf_widths(columns, rows[:200], usable, wide, percent)
         tallest = (page[1] - margin - 14 * mm) * CELL_SHARE
 
         def row_style(row):
@@ -404,10 +494,11 @@ def write_pdf(dashboard: Dashboard, path: str, max_rows: int = 500) -> str:
     return path
 
 
-def _pdf_widths(columns: list[str], rows: list[dict], usable: float, wide_columns: set,
+def _pdf_widths(columns: list[str], rows: list[dict], usable: float, wide_columns: set | dict,
                 percent: set) -> list[float]:
     """Narrow columns get exactly the width of their longest word (header bold, cells regular),
-    so nothing splits mid-word; wide text columns share what is left."""
+    so nothing splits mid-word; wide text columns share what is left, equally, or by their weight when
+    *wide_columns* is a dict (column -> weight)."""
     from reportlab.pdfbase.pdfmetrics import stringWidth
 
     padding = 8
@@ -429,7 +520,10 @@ def _pdf_widths(columns: list[str], rows: list[dict], usable: float, wide_column
         free = 60 * len(wide)
     elif not wide:
         return _at_least([w * usable / fixed for w in widths], padding + 12)
-    return _at_least([w if w is not None else free / len(wide) for w in widths], padding + 12)
+    weights = {i: (wide_columns.get(columns[i], 1) if isinstance(wide_columns, dict) else 1) for i in wide}
+    total = sum(weights.values())
+    return _at_least([w if w is not None else free * weights[i] / total for i, w in enumerate(widths)],
+                     padding + 12)
 
 
 def _at_least(widths: list[float], floor: float) -> list[float]:

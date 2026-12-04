@@ -1335,6 +1335,73 @@ def sample_role_impact(rng: random.Random, people: list[dict]):
     return RoleData(role, access, identities, assigned=assigned, query="*", origin="demo")
 
 
+def sample_role_analysis(rng: random.Random, people: list[dict]):
+    """The roles of the fictional tenant over its identities, for the HR source migration: roles alike or
+    duplicated, a disabled one, one granting nothing, roles on values no identity has (an old job code format,
+    a location that does not exist), and the new values the HR team gave for some of the departments."""
+    from isc_reporter.role_analysis import RoleData
+
+    def leaf(attribute, value, operation="EQUALS", kind="IDENTITY", source=None):
+        key = {"type": kind, "property": f"attribute.{attribute}", **({"sourceId": source} if source else {})}
+        return {"operation": operation, "key": key, **({"values": value} if isinstance(value, list)
+                                                       else {"stringValue": value})}
+
+    def both(*children, operation="AND"):
+        return {"operation": operation, "children": list(children)}
+
+    def role(name, criteria, *profiles, enabled=True, **extra):
+        return {"id": name.lower().replace(" ", "-"), "name": name, "enabled": enabled,
+                "accessProfiles": [{"type": "ACCESS_PROFILE", "id": p, "name": p} for p in profiles],
+                "membership": {"type": "STANDARD", "criteria": criteria} if criteria else None, **extra}
+
+    working = leaf("cloudLifecycleState", ["active", "joiner"])
+    roles = [
+        role("Finance Analyst", both(leaf("department", "Finance"), working), "Finance - Read"),
+        role("Finance Reporting", both(leaf("cloudLifecycleState", ["joiner", "active"]),
+                                       leaf("department", "finance")), "Finance - Reports"),
+        role("IT Support", leaf("department", "IT"), "Ticketing"),
+        role("Operations Support", leaf("department", "Operations"), "Ticketing"),
+        role("Sales Representative", leaf("department", "Sales"), "CRM - User"),
+        role("Sales Legacy", leaf("department", "Sales"), "CRM - User", enabled=False),
+        role("Marketing Tools", leaf("department", "Marketing"), "Marketing Suite"),
+        role("Legal Counsel", leaf("department", "Legal"), "Legal Library", "Wiki"),
+        role("Legal Wiki", both(leaf("department", "Legal"), leaf("cloudLifecycleState", "active")), "Wiki"),
+        role("Remote Access", leaf("location", "Remote"), "VPN"),
+        role("Payroll Officers", leaf("jobCode", ["000200", "000017"]), "Payroll"),
+        role("Employee Base", leaf("cloudLifecycleState", "active"), "Mail"),
+        role("Intranet", leaf("cloudLifecycleState", ["inactive", "prehire"], "NOT_EQUALS"), "Intranet"),
+        role("Wiki Access", both(leaf("cloudLifecycleState", ["active", "inactive", "prehire"]),
+                                 leaf("department", "Interns", "NOT_EQUALS")), "Wiki"),
+        role("Executive Assistant", leaf("employeeNumber", "E00042"), "Executive Calendar"),
+        role("HR Onboarding", leaf("department", "HR")),                       # grants nothing
+        role("HR Partner", both(leaf("department", "HR"), leaf("jobCode", "HRBP", kind="ACCOUNT",
+                                                                source="hr-system"), operation="OR"),
+             "HR Portal"),
+        role("Regional Access", None, dimensional=True, dimensions=[
+            {"id": "operations", "name": "Operations", "parentId": "regional-access",
+             "accessProfiles": [{"type": "ACCESS_PROFILE", "id": "Ops Share", "name": "Ops Share"}],
+             "membership": {"type": "STANDARD", "criteria": leaf("department", "Operations")}}]),
+        role("Payroll Approvers", None, requestable=True,
+             entitlements=[{"type": "ENTITLEMENT", "id": "payroll-approver", "name": "Payroll Approver"}]),
+    ]
+    identities, accounts = [], {}
+    for person in people:
+        doc = {key: copy.deepcopy(person[key]) for key in ("id", "name", "displayName", "identityProfile")}
+        doc["attributes"] = {**person["attributes"], "location": rng.choice(["Paris", "Lyon", "Nantes"]),
+                             "jobCode": rng.choice(["200", "17", "120", "149", "HRBP"])}
+        identities.append(doc)
+        if rng.random() < 0.9:
+            accounts[person["id"]] = [{"jobCode": doc["attributes"]["jobCode"]}]
+    profiles, transforms = sample_profiles()
+    value_map = {("department", "finance"): ["FIN"], ("department", "it"): ["DSI"],
+                 ("department", "operations"): ["DSI"], ("department", "sales"): ["COM"],
+                 ("department", "marketing"): ["COM"], ("department", "hr"): ["RH"],
+                 ("department", "interns"): [], ("cloudlifecyclestate", "joiner"): ["prehire"]}
+    return RoleData(roles, identities, {"hr-system": accounts}, sources={"hr-system": "HR System"},
+                    profiles=profiles, transforms=transforms, labels={"department": "Department"},
+                    old_source="HR System", value_map=value_map, origin="demo")
+
+
 def run(folder: str) -> list[str]:
     """Write every sample report into *folder*; returns the files written."""
     from isc_reporter import (
@@ -1351,6 +1418,7 @@ def run(folder: str) -> list[str]:
         onboarding,
         report_writers,
         reporting,
+        role_analysis,
         role_impact,
         snapshot,
         source_doc,
@@ -1443,6 +1511,8 @@ def run(folder: str) -> list[str]:
     base = os.path.join(folder, "role-impact")
     out += [role_impact.write_xlsx(base + ".xlsx", impact), role_impact.write_pdf(base + ".pdf", impact),
             role_impact.write_csv(base + ".csv", impact)]
+    analysed = role_analysis.analyse(sample_role_analysis(random.Random(29), people))
+    out += role_analysis.write_outputs(analysed, os.path.join(folder, "role-analysis"), ("xlsx", "pdf"))
     status = source_status.analyse(sample_sources(now))
     base = os.path.join(folder, "sources")
     out += [source_status.write_xlsx(base + ".xlsx", status), source_status.write_pdf(base + ".pdf", status),

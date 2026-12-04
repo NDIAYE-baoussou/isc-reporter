@@ -5,6 +5,20 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- New command **`role-analysis`** (alias `roles`), for the migration of an HR source and to have fewer
+  roles. It lists every identity attribute and value the criteria of the roles and dimensions use,
+  with the roles that use each value and how many identities have it today; the values no identity
+  has, with the close values the identities have (an old format: `'000200'` and `'200'`); where each
+  attribute comes from and, with `--old-source`, those whose values may change with the migration.
+  `value-mapping.csv` is for the HR team to give the new values; given back with `--value-map`, the
+  criteria are rewritten with them, with a JSON Patch per role to apply. The *Optimization* sheet
+  lists the roles to delete (granting nothing, disabled, selecting nobody, covered by another role)
+  or to merge (same criteria, same access, same criteria with the new values, same identities), with
+  the proposed criteria and how many roles fewer; the dashboard gives the count today and after.
+  The *Dashboard* sheet also has tables under its charts: what to do (who does what, and where), the
+  values the HR team has to give, the roles most affected by the migration, a summary of the
+  suggestions and one line per attribute. The PDF has the same tables after its charts, except the
+  one per attribute.
 - The interactive HTML pages (`doc`, `source-doc`, `mappings`, `lifecycle`, `workflow-doc`) showed an
   empty page in the previews of Teams, SharePoint and OneDrive, which do not run the script of an HTML
   file. They now say so at the top, with what to do (download the file and open it in a browser), and

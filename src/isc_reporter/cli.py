@@ -683,6 +683,39 @@ def _role_impact(args) -> int:
     return 0
 
 
+def _role_analysis(args) -> int:
+    from isc_reporter import role_analysis as report
+
+    value_map = report.read_value_map(args.value_map) if args.value_map else None
+    if args.paths:
+        data = report.load_files(args.paths, args.old_source or "")
+    else:
+        data = report.fetch(_connect(args), args.query, not args.no_identities, args.old_source or "")
+    data.value_map = value_map
+    result = report.analyse(data)
+    for note in [*data.notes, *result.notes]:
+        log.warning("%s", note)
+    for operation in result.unsupported:
+        log.warning("Criteria operation %s is not evaluated: the roles using it are not counted", operation)
+    folder = args.output or output_path(args.output_dir, "role-analysis", "")
+    report.write_outputs(result, folder, args.format, args.title or "", args.pdf_max_rows)
+    roles = [unit for unit in result.units if unit.kind == "Role"]
+    log.info("%d role(s), %d dimension(s): %d attribute(s) and %d value(s) in the criteria, %d value(s) no "
+             "identity has", len(roles), len(result.units) - len(roles), len(result.attributes),
+             len({(row["Attribute"].lower(), row["Value"].lower()) for row in result.values}),
+             len({(row["Attribute"].lower(), row["Value"].lower()) for row in result.not_held}))
+    if data.old_source:
+        log.info("%d role(s) and dimension(s) read attributes whose values may change with %s",
+                 len(result.changing), data.old_source)
+    log.info("Optimization: %d role(s) today, %d if every suggestion is applied", len(roles),
+             len(roles) - result.saved)
+    if value_map is not None:
+        log.info("New values: %d value(s) still to define; %d role(s) and dimension(s) to update (drafts in "
+                 "%s)", len(result.to_define), len(result.drafts), report.DRAFTS)
+    log.info("Analysis and %s: %s", report.MAPPING_FILE, folder)
+    return 0
+
+
 def _snapshot(args) -> int:
     from isc_reporter import snapshot
 
@@ -796,8 +829,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "steps, identity attribute mappings and transform "
                     "dependencies, lifecycle state maps, transform analysis with optimized drafts, leavers "
                     "who still have access, externals who left, source migrations, attribute sync forecasts, "
-                    "role enablement impact and configuration snapshots. Read-only: deleting is the separate "
-                    "iscr-clean command.",
+                    "role enablement impact, role criteria analysis with fewer roles, and configuration "
+                    "snapshots. Read-only: deleting is the separate iscr-clean command.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -1130,6 +1163,31 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
     formats(p)
     output(p)
+
+    p = command("role-analysis", _role_analysis,
+                "Analysis of the role criteria, for the migration of an HR source and to have fewer roles: "
+                "each identity attribute and value the roles and dimensions select on, how many roles use "
+                "each value and how many identities have it today, the values no identity has (an old value "
+                "or format), value-mapping.csv for the HR team to give the new values, the criteria with the "
+                "new values (--value-map, as JSON to apply), and the roles to merge or delete. Changes "
+                "nothing.",
+                aliases=["roles", "role-criteria"])
+    p.add_argument("--old-source", metavar="NAME",
+                   help="the source being replaced (the HR source): its identity attributes are flagged, and "
+                        "only their values are left to define in value-mapping.csv")
+    p.add_argument("--value-map", metavar="CSV",
+                   help="value-mapping.csv of a previous run with the new values filled in: the criteria are "
+                        "rewritten with them")
+    p.add_argument("--query", "-q", default="*",
+                   help="only the identities matching this search query, for the counts (default: all)")
+    p.add_argument("--no-identities", action="store_true",
+                   help="do not read the identities: the configuration only (faster, no counts)")
+    p.add_argument("--from", dest="paths", nargs="+", metavar="PATH",
+                   help="exported JSON files or folders (a snapshot) instead of the tenant; no identities")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
+    formats(p)
+    output(p, "output folder")
 
     from isc_reporter.snapshot import KINDS
 

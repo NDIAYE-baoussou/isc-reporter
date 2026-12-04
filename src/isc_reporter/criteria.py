@@ -54,25 +54,10 @@ def fetch(isc, sources: bool = True) -> Objects:
 
     Roles and dimensions are read as the API sends them: the SDK models drop the ``values`` of a
     criterion (``jobCode EQUALS ["000200", "000017"]``), and the criteria would lose them."""
-    from isc_reporter.api import call_or_none, compact, error_message, list_all, list_json, model_json
+    from isc_reporter.api import call_or_none, error_message, list_all, model_json
 
     objects = Objects()
-    try:
-        roles = compact(list_json(isc.roles.list_roles_v1_without_preload_content, page_size=ROLE_PAGE))
-    except Exception as exc:
-        objects.notes.append(f"Roles not read ({error_message(exc)}).")
-    else:
-        for role in roles:
-            if not role.get("dimensional"):
-                continue
-            try:
-                role["dimensions"] = compact(list_json(
-                    isc.dimensions.list_dimensions_v1_without_preload_content, page_size=ROLE_PAGE,
-                    role_id=role.get("id", "")))
-            except Exception as exc:
-                objects.notes.append(f"Dimensions of the role '{role.get('name', '')}' not read "
-                                     f"({error_message(exc)}).")
-        objects.roles = roles
+    objects.roles = fetch_roles(isc, objects.notes)
     try:
         objects.segments = [model_json(s) for s in list_all(isc.segments.list_segments_v1)]
     except Exception as exc:
@@ -103,6 +88,28 @@ def fetch(isc, sources: bool = True) -> Objects:
               for found in (objects.roles, objects.segments, objects.sources)]
     log.info("Criteria: %s role(s), %s segment(s), %s source(s) read", *counts)
     return objects
+
+
+def fetch_roles(isc, notes: list[str]) -> list[dict] | None:
+    """The roles of the tenant, dynamic roles with their ``dimensions``, as the API sends them (see
+    :func:`fetch`); None, with a note, when they cannot be read."""
+    from isc_reporter.api import compact, error_message, list_json
+
+    try:
+        roles = compact(list_json(isc.roles.list_roles_v1_without_preload_content, page_size=ROLE_PAGE))
+    except Exception as exc:
+        notes.append(f"Roles not read ({error_message(exc)}).")
+        return None
+    for role in roles:
+        if not role.get("dimensional"):
+            continue
+        try:
+            role["dimensions"] = compact(list_json(
+                isc.dimensions.list_dimensions_v1_without_preload_content, page_size=ROLE_PAGE,
+                role_id=role.get("id", "")))
+        except Exception as exc:
+            notes.append(f"Dimensions of the role '{role.get('name', '')}' not read ({error_message(exc)}).")
+    return roles
 
 
 def load_files(paths: list[str]) -> Objects:

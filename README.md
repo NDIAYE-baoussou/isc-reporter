@@ -32,8 +32,9 @@ have reviewed.
   or repeated in the transforms with optimized drafts, and checks for likely mistakes. *For ISC
   engineers and architects.*
 - **Change safely.** Before replacing a source, enabling attribute synchronization or enabling a
-  role, see what would be impacted, updated or provisioned, with draft JSON to review. *For
-  implementation teams and consultants.*
+  role, see what would be impacted, updated or provisioned, with draft JSON to review. Before an HR
+  migration, see every attribute value the roles depend on, let the HR team give the new ones, and
+  find the roles to merge or delete. *For implementation teams, consultants and HR teams.*
 - **Clean up, carefully.** Contractors, interns and other externals whose end date passed long ago:
   which accounts can be deleted, with their identity, and what that leaves behind (accounts left
   uncorrelated on other sources, owned objects, people they manage). The deletion is a separate
@@ -64,6 +65,7 @@ have reviewed.
 | `leavers` | Identities in a leaver lifecycle state that still have enabled accounts, and for each account whether the lifecycle state should have disabled it (a failure to fix) or does not cover it (a configuration gap). | xlsx, pdf, csv | Beta |
 | `externals` | Externals who left: accounts of non-employee and delimited file sources whose end date, and their identity's, is at least N days past. Each is *to delete*, *to review* (with the reasons) or *left recently*, with what the deletion leaves behind: accounts left uncorrelated on other sources, owned objects, people managed. A plan lists those to delete with `iscr-clean`. | xlsx, pdf, csv, JSON plan | Experimental |
 | `role-impact` | Before enabling a role: the identities its membership criteria select, the entitlements ISC would provision to them and the accounts it would create, who would lose the role, and who already holds its access without matching. Works on a draft role with new criteria too. | xlsx, pdf, csv | Experimental |
+| `role-analysis` | **The role criteria, for an HR source migration and to have fewer roles**: each identity attribute and value the roles select on (*department 'Finance': used by 12 roles, held by 85 identities*), the values no identity has (an old value, or another format: *'000200' ... identities have '200'*), a `value-mapping.csv` for the HR team to give the new values, then the criteria rewritten with them as JSON to apply, and **the roles to merge or delete** (same criteria, same access, same identities, disabled, granting nothing, selecting nobody, covered by another role) with how many roles fewer. Alias `roles`. | xlsx, pdf, csv, JSON drafts | Experimental |
 | `snapshot` | Configuration snapshot: transforms, identity profiles with their lifecycle states, identity attributes, sources with their schemas, provisioning policies and correlation, roles, access profiles, segments, connector rules, workflows, SoD policies, governance groups and password policies, **one JSON file per object**, secrets redacted. Taken again into the same folder, only what changed in the tenant changes: keep it under git for the history of the configuration. Reports run on it with `--from`. | JSON files | Experimental |
 | `demo` | Every report above, built from fictional data, without a tenant. | all of the above | |
 | `env` | Tenant environments: one per tenant (dev, sandbox, prod), switched with `env use` or `--env`; the client secret is kept in the credential store of the computer, never in a file. See [Configuration](#configuration). | | Beta |
@@ -987,6 +989,72 @@ The criteria are evaluated by the command, as ISC is expected to: values compare
 multi-valued attribute matching when one of its values does. On a role already assigned by its
 criteria, few *Loses the role* and *Gets the role* lines confirm that the evaluation matches the
 tenant. The criteria of dimensions are not analysed.
+
+### Role analysis for an HR migration
+
+```bash
+isc-reporter role-analysis --old-source "HR System"            # alias: roles
+# the HR team fills the 'New value' column of outputs/role-analysis_<ts>/value-mapping.csv, then:
+isc-reporter role-analysis --old-source "HR System" --value-map value-mapping.csv
+isc-reporter role-analysis --no-identities                     # the configuration only, faster
+isc-reporter role-analysis --from snapshot-acme/                # a snapshot: no identities either
+```
+
+When an HR source is replaced, identity attributes such as the department, the job code or the
+lifecycle state may get other values (new codes, another case or format). The roles select their
+members on these values: an identity whose value changes loses the roles that used the old one,
+and their access, at the next identity refresh. The command reads every role and dimension, the
+identities (or those matching `--query`) and the accounts the criteria read, and changes nothing.
+
+For the HR team, *Values* lists each value of a criterion, with the roles that use it and how many
+identities have it today: *department is 'Finance': 12 roles, 85 identities*. A value no identity
+has never matches: an old value, or a value whose format changed, with the close values the
+identities have (*'000200'*: *'200' (43)*). `value-mapping.csv` lists every value of an identity
+attribute in the criteria. With `--old-source`, the attributes computed from that source are
+flagged (*Changes with the migration*) and the values of the others are already filled in as they
+are, so only those that may change are left to the HR team. In *New value*, write the new value,
+several separated by `|`, or `(none)` when the value no longer exists.
+
+For the migration team, *Attributes* gives each attribute the criteria read, where it comes from
+(*HR System: dept*), how many roles use it and how many identities have a value; *Roles* gives each
+role and dimension with its criteria in plain words, the identities they select today and the
+values no identity has. Run again with `--value-map`: *New criteria* gives the criteria with the
+new values (*to update*, *to complete* when values are still to define, *to rewrite by hand* when
+every value of a criterion is removed), and `new-criteria/<role id>.json` the JSON Patch body of
+each one to update (`PATCH /roles/{id}`, path `/membership/criteria`). A criterion whose values are
+all removed is left out when that keeps its meaning (*is not 'Interns'* under AND).
+
+*Optimization* lists the ways to have fewer roles, with the roles fewer for each: delete the roles
+that grant nothing, are disabled or select nobody (unless the identities have their values in
+another format: those are to correct, and not counted); merge those with the same criteria, the same
+access (one role with the criteria of both, `department is 'IT' or 'Operations'` when only the
+values differ), the same criteria once the new values are applied (two departments merged by the
+new HR source), or the same identities; delete a role whose members all get its access from
+another one. *Basis* says whether a suggestion holds by the configuration, or only for today's
+identities (to check it is not by chance). Information only: roles built the same way for each
+value (*one role per department*), roles selecting one identity, and parts of the criteria every
+identity meets. The dashboard counts the roles today and after the suggestions. Before merging,
+check the owners, who can request the roles, their segments and certifications.
+
+The *Dashboard* sheet is the page to share. It starts with the key figures: the roles today and after
+the suggestions, the values no identity has (and how many are in another format), the values the HR
+team still has to give. Its charts show the roles per attribute, the values used by the most roles,
+the identities behind the values that may change, the new values by attribute, the roles by
+membership and the roles fewer by suggestion. Under the charts, five tables:
+- **What to do**, step by step, with who does it (HR team, Migration team, Role owners) and the sheet
+  with the details.
+- **Values for the HR team to give**, held by the most identities first, with the roles that use
+  each one.
+- **Roles most affected by the migration** (with `--old-source`), selecting the most identities first.
+- **Fewer roles**: one line per kind of suggestion, with the total.
+- **By attribute**: one line per attribute.
+
+The PDF has the same tables after its charts, except the one per attribute.
+
+Identities are selected as in `role-impact` (values compared ignoring case, a list of values: one
+of them), with the identities of each value as sets: thousands of roles over tens of thousands of
+identities take seconds. Criteria on accounts or entitlements are evaluated with the accounts and
+the access read; roles with dimensions are not merged.
 
 ### Configuration snapshot
 
