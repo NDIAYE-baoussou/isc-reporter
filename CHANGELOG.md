@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-04
+
 - New command **`role-analysis`** (alias `roles`), for the migration of an HR source and to have fewer
   roles. It lists every identity attribute and value the criteria of the roles and dimensions use,
   with the roles that use each value and how many identities have it today; the values no identity
