@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.13.2] - 2026-12-04
+
 - `role-analysis`: the *Dashboard* sheet, and the first pages of the PDF, are simpler and made to present
   to the HR team **how the change of the attribute values impacts the roles**: four figures (the
   attributes the roles use, the roles that depend on them, the people in these roles, the values to
