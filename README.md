@@ -1017,8 +1017,8 @@ several separated by `|`, or `(none)` when the value no longer exists.
 
 For the migration team, *Attributes* gives each attribute the criteria read, where it comes from
 (*HR System: dept*), how many roles use it and how many identities have a value; *Roles* gives each
-role and dimension with its criteria in plain words, the identities they select today and the
-values no identity has. Run again with `--value-map`: *New criteria* gives the criteria with the
+role and dimension with its criteria in plain words, the access profiles and entitlements it grants
+(one per line), the identities they select today and the values no identity has. Run again with `--value-map`: *New criteria* gives the criteria with the
 new values (*to update*, *to complete* when values are still to define, *to rewrite by hand* when
 every value of a criterion is removed), and `new-criteria/<role id>.json` the JSON Patch body of
 each one to update (`PATCH /roles/{id}`, path `/membership/criteria`). A criterion whose values are

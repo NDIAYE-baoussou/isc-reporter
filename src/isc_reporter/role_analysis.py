@@ -813,8 +813,8 @@ def _role_rows(found, data, labels, changes, by_role, not_held) -> list[dict]:
                "Membership": _membership(unit),
                "Criteria": criteria.criteria_words(node, data.sources, limit=None) if node else "",
                "Conditions": len(list(leaves(node))), "Attributes": "\n".join(labels[key] for key in used),
-               "Access profiles": len(unit.holder.get("accessProfiles") or []),
-               "Entitlements": len(unit.holder.get("entitlements") or []),
+               "Access profiles": _names(unit.holder.get("accessProfiles")),
+               "Entitlements": _names(unit.holder.get("entitlements")),
                "Identities": len(unit.members) if unit.members is not None else "",
                "Values no identity has": "\n".join(dict.fromkeys(missing))}
         if data.old_source:
@@ -828,6 +828,12 @@ def _role_rows(found, data, labels, changes, by_role, not_held) -> list[dict]:
                     "Criteria (JSON)": _json(criteria.api_form(node)) if node else ""})
         rows.append(row)
     return rows
+
+
+def _names(refs) -> str:
+    """The names of the access profiles or entitlements a role or dimension grants, one per line."""
+    return "\n".join(str(ref.get("name") or ref.get("id") or "") for ref in refs or []
+                     if isinstance(ref, dict))
 
 
 def _new_rows(found, data) -> list[dict]:
@@ -1136,9 +1142,10 @@ READ_ME = [
     ("Values without role", "The values the identities have that no criterion compares with (is, is not), "
                             "for attributes with at most 1,000 values: new values, or identities no role "
                             "selects on purpose."),
-    ("Roles", "Every role and dimension: its criteria in plain words, the attributes they read, the "
-              "identities they select today, the values no identity has, and the suggestions that name it. "
-              "'Criteria (JSON)' is the form PATCH /roles/{id} takes, with 'Role ID' and 'Dimension ID'."),
+    ("Roles", "Every role and dimension: its criteria in plain words, the attributes they read, the access "
+              "profiles and entitlements it grants (one per line), the identities they select today, the "
+              "values no identity has, and the suggestions that name it. 'Criteria (JSON)' is the form PATCH"
+              " /roles/{id} takes, with 'Role ID' and 'Dimension ID'."),
     ("Optimization", "Ways to have fewer roles, one line per suggestion, with 'Roles fewer' if it is "
                      "applied: Grants nothing, Disabled, Selects no identity (delete), Duplicate roles, Same"
                      " criteria, Same access, Same criteria with the new values, Same identities (merge), "
@@ -1164,8 +1171,7 @@ READ_ME = [
 ]
 WIDE = {"Role names", "Criteria", "Attributes", "Values no identity has",
         "Changes with the migration", "Suggestions", "Why", "Proposal", "Proposed criteria", "Computed from",
-        "Close values held", "Notes",
-        "New criteria", "Values to define"}
+        "Close values held", "Notes", "New criteria", "Values to define", "Access profiles", "Entitlements"}
 CODE = {"Criteria (text)", "Criteria (JSON)", "New criteria (text)", "New criteria (JSON)",
         "Proposed criteria (JSON)"}
 

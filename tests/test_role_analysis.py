@@ -116,6 +116,9 @@ def test_the_values_the_roles_use_and_the_identities_that_have_them():
     roles = {row["Role"]: row for row in result.roles}
     assert roles["Payroll"]["Values no identity has"] == "jobCode is '000200'"
     assert (roles["Legal Team"]["Identities"], roles["Working"]["Identities"]) == (2, 3)
+    assert roles["Legal Team"]["Access profiles"] == "wiki\nlegal-2"           # one name per line
+    assert roles["Legal Team"]["Entitlements"] == ""
+    assert roles["Nothing"]["Access profiles"] == ""
     assert (result.identities, result.selected) == (6, 6)
 
 

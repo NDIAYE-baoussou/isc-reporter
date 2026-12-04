@@ -5,6 +5,10 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- `role-analysis`: the *Roles* sheet and `roles.csv` give the names of the access profiles and the
+  entitlements each role or dimension grants (one per line; joined by ` | ` in the CSV), instead of
+  their number.
+
 ## [0.13.0] - 2026-12-04
 
 - New command **`role-analysis`** (alias `roles`), for the migration of an HR source and to have fewer
