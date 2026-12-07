@@ -5,6 +5,8 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-07
+
 - New command **`attribute-values`** (alias `values`): the values the identities have today for any
   identity attribute, or combination of attributes (`jobCode+jobName`), over every identity or those a
   search query selects (`--query 'attributes.employeeType:"Intern"'`). For each value: how many identities
