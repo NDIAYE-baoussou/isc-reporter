@@ -195,7 +195,9 @@ def load_files(paths: list[str], old_source: str = "") -> RoleData:
 
 def read_value_map(path: str) -> dict[tuple[str, str], list[str] | None]:
     """``value-mapping.csv`` with the new values: (attribute, value) in lower case -> the new values (several
-    separated by ``|``; ``(none)``: removed from the criteria; empty: still to define)."""
+    separated by ``|``; ``(none)``: removed from the criteria; empty: still to define). Values are read
+    without spaces at their ends: an empty line never erases the new value of another spelling of the same
+    value."""
     found = read_rows(path, VALUE_MAP_SCHEMA)
     missing = [column for column in ("attribute", "value", "new_value") if column not in found.columns]
     if missing:
@@ -206,7 +208,7 @@ def read_value_map(path: str) -> dict[tuple[str, str], list[str] | None]:
             continue
         new = row.get("new_value", "")
         if not new:
-            out[(row["attribute"].lower(), row["value"].lower())] = None
+            out.setdefault((row["attribute"].lower(), row["value"].lower()), None)
         elif new.strip().lower() == REMOVED:
             out[(row["attribute"].lower(), row["value"].lower())] = []
         else:

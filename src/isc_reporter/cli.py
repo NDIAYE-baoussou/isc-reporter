@@ -542,6 +542,23 @@ def _attribute(args) -> int:
     return 0
 
 
+def _attribute_values(args) -> int:
+    from isc_reporter import attribute_values as report
+
+    report.parse(args.attributes)                       # a wrong spelling stops before reading the tenant
+    data = report.fetch(_connect(args), args.attributes, args.query, args.max_identities)
+    for note in data.notes:
+        log.warning("%s", note)
+    result = report.analyse(data)
+    folder = args.output or output_path(args.output_dir, "attribute-values", "")
+    report.write_outputs(result, folder, args.format, args.title or "", args.pdf_max_rows)
+    for item in result.found:
+        log.info("%s: %d distinct value(s) over %d identit(ies) with a value, %d without; %d to check",
+                 item.label, item.distinct, item.with_value, item.without, item.to_check)
+    log.info("Values: %s", folder)
+    return 0
+
+
 def _lifecycle(args) -> int:
     from isc_reporter import lifecycle_report as report
 
@@ -1086,6 +1103,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
     formats(p)
     output(p)
+
+    p = command("attribute-values", _attribute_values,
+                "The distinct values of identity attributes, or of combinations of them (jobCode+jobName), "
+                "over every identity or those a search query selects: how many identities have each value, "
+                "in which identity profiles, examples, the values to check (one value written in several "
+                "ways, a code with several names), and CSV templates to give the new values "
+                "(value-mapping.csv is the file role-analysis --value-map reads). Changes nothing.",
+                aliases=["values"])
+    p.add_argument("attributes", nargs="+", metavar="ATTRIBUTE",
+                   help="identity attributes, by technical or display name; join several with + for the "
+                        "combinations of their values, e.g. departmentDescription jobCode+jobName")
+    p.add_argument("--query", "-q", default="*",
+                   help="only the identities matching this search query, e.g. "
+                        "'attributes.employeeType:\"Intern\"' (default: all)")
+    p.add_argument("--max-identities", type=int, help="stop reading identities after this many")
+    p.add_argument("--title", help="report title")
+    p.add_argument("--pdf-max-rows", type=int, default=500, help="rows per PDF table (default 500)")
+    formats(p, ("xlsx", "pdf", "csv"), default=("xlsx", "csv"))
+    output(p, "output folder")
 
     p = command("lifecycle", _lifecycle,
                 "Documentation of the lifecycle states of each identity profile: a map of the states with "

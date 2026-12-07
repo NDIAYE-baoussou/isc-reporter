@@ -1402,12 +1402,41 @@ def sample_role_analysis(rng: random.Random, people: list[dict]):
                     old_source="HR System", value_map=value_map, origin="demo")
 
 
+def sample_attribute_values(rng: random.Random, people: list[dict]):
+    """The department, job code and job name, and employee type of the fictional identities, as an HR team
+    would list them before a migration: a department written in two ways, a job code with two job names and a
+    job name with two codes."""
+    from isc_reporter.attribute_values import ValuesData
+
+    jobs = [("200", "Accountant"), ("17", "Developer"), ("120", "HR Officer"),
+            ("149", "Sales Representative"), ("203", "Lawyer")]
+    identities = []
+    for n, person in enumerate(people):
+        doc = {key: copy.deepcopy(person[key]) for key in ("id", "name", "displayName", "identityProfile")}
+        code, job = rng.choice(jobs)
+        if n % 37 == 5:
+            job = "Accounting Clerk" if code == "200" else job     # one code, two names
+        if n % 41 == 3:
+            code, job = "018", "Developer"                         # one name, two codes
+        department = person["attributes"]["department"]
+        variant = department == "Finance" and n % 13 == 0                 # written another way
+        doc["attributes"] = {"department": "finance " if variant else department, "jobCode": code,
+                             "jobName": job, "employeeType": "Intern" if n % 9 == 0 else "Employee"}
+        if n % 29 == 0:
+            del doc["attributes"]["department"]
+        identities.append(doc)
+    return ValuesData([["department"], ["jobCode", "jobName"], ["employeeType"]],
+                      {"department": "Department", "jobCode": "Job code", "jobName": "Job name",
+                       "employeeType": "Employee type"}, identities, origin="demo")
+
+
 def run(folder: str) -> list[str]:
     """Write every sample report into *folder*; returns the files written."""
     from isc_reporter import (
         applications,
         attribute_history,
         attribute_report,
+        attribute_values,
         certification_reports,
         config_doc,
         externals,
@@ -1513,6 +1542,9 @@ def run(folder: str) -> list[str]:
             role_impact.write_csv(base + ".csv", impact)]
     analysed = role_analysis.analyse(sample_role_analysis(random.Random(29), people))
     out += role_analysis.write_outputs(analysed, os.path.join(folder, "role-analysis"), ("xlsx", "pdf"))
+    listed = attribute_values.analyse(sample_attribute_values(random.Random(31), people))
+    out += attribute_values.write_outputs(listed, os.path.join(folder, "attribute-values"),
+                                          ("xlsx", "pdf", "csv"))
     status = source_status.analyse(sample_sources(now))
     base = os.path.join(folder, "sources")
     out += [source_status.write_xlsx(base + ".xlsx", status), source_status.write_pdf(base + ".pdf", status),

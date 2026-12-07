@@ -65,6 +65,7 @@ have reviewed.
 | `leavers` | Identities in a leaver lifecycle state that still have enabled accounts, and for each account whether the lifecycle state should have disabled it (a failure to fix) or does not cover it (a configuration gap). | xlsx, pdf, csv | Beta |
 | `externals` | Externals who left: accounts of non-employee and delimited file sources whose end date, and their identity's, is at least N days past. Each is *to delete*, *to review* (with the reasons) or *left recently*, with what the deletion leaves behind: accounts left uncorrelated on other sources, owned objects, people managed. A plan lists those to delete with `iscr-clean`. | xlsx, pdf, csv, JSON plan | Experimental |
 | `role-impact` | Before enabling a role: the identities its membership criteria select, the entitlements ISC would provision to them and the accounts it would create, who would lose the role, and who already holds its access without matching. Works on a draft role with new criteria too. | xlsx, pdf, csv | Experimental |
+| `attribute-values` | **The values the identities have today**, for any identity attribute or combination of attributes (`jobCode+jobName`), over every identity or those a search query selects (`--query 'attributes.employeeType:"Intern"'`): how many identities have each value, in which identity profiles, examples, and **what to check before a mapping** (one value written in several ways, a job code with two job names). CSV templates with a *New value* column for the HR team; `value-mapping.csv` is the file `role-analysis --value-map` reads. Alias `values`. | xlsx, pdf, csv | Experimental |
 | `role-analysis` | **The role criteria, for an HR source migration and to have fewer roles**: each identity attribute and value the roles select on (*department 'Finance': used by 12 roles, held by 85 identities*), the values no identity has (an old value, or another format: *'000200' ... identities have '200'*), a `value-mapping.csv` for the HR team to give the new values, then the criteria rewritten with them as JSON to apply, and **the roles to merge or delete** (same criteria, same access, same identities, disabled, granting nothing, selecting nobody, covered by another role) with how many roles fewer. Alias `roles`. | xlsx, pdf, csv, JSON drafts | Experimental |
 | `snapshot` | Configuration snapshot: transforms, identity profiles with their lifecycle states, identity attributes, sources with their schemas, provisioning policies and correlation, roles, access profiles, segments, connector rules, workflows, SoD policies, governance groups and password policies, **one JSON file per object**, secrets redacted. Taken again into the same folder, only what changed in the tenant changes: keep it under git for the history of the configuration. Reports run on it with `--from`. | JSON files | Experimental |
 | `demo` | Every report above, built from fictional data, without a tenant. | all of the above | |
@@ -989,6 +990,38 @@ The criteria are evaluated by the command, as ISC is expected to: values compare
 multi-valued attribute matching when one of its values does. On a role already assigned by its
 criteria, few *Loses the role* and *Gets the role* lines confirm that the evaluation matches the
 tenant. The criteria of dimensions are not analysed.
+
+### Attribute values for an HR migration
+
+```bash
+isc-reporter values departmentDescription jobCode+jobName                 # alias of attribute-values
+isc-reporter values department --query 'attributes.employeeType:"Intern"'
+isc-reporter values department jobCode jobCode+jobName --format xlsx pdf csv
+```
+
+Before the HR data changes, this lists every value the identities have today, so that the HR team can map
+each one to its new value, and new rules and roles can be defined on them. Give any identity attribute, by
+its technical or display name; join attributes with `+` to list their combinations, such as a job code with
+its job name. `--query` keeps only the identities a search query selects, for example the interns. The
+command changes nothing.
+
+The workbook has a *Summary* sheet (per attribute: the identities with a value and without, the distinct
+values, the most common one, the values to check) and one sheet per attribute or combination: one line per
+value, most identities first, with the share of the identities read, the identity profiles, three examples
+and *To check*. *To check* flags:
+- a value written in several ways (`'Finance'` and `'finance '`);
+- spaces at an end;
+- in a combination, a value that comes with several values of the other attributes (job code `200` with
+  two job names, or one job name with two codes).
+
+`(no value)` counts the identities without one. An identity with several values (a multi-valued attribute)
+counts once for each.
+
+CSV templates, to give the new values:
+- `value-mapping.csv` has one line per value of each single attribute, with a *New value* column (several
+  values separated by `|`, `(none)` when the value no longer exists). It is the file
+  `role-analysis --value-map` reads, so the new values given once rewrite the role criteria.
+- Each combination has its own file (`jobCode+jobName.csv`), with a *New* column per attribute.
 
 ### Role analysis for an HR migration
 

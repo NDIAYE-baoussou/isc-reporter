@@ -5,6 +5,15 @@ and the project uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- New command **`attribute-values`** (alias `values`): the values the identities have today for any
+  identity attribute, or combination of attributes (`jobCode+jobName`), over every identity or those a
+  search query selects (`--query 'attributes.employeeType:"Intern"'`). For each value: how many identities
+  have it, their share, the identity profiles, examples, and what to check (one value written in several
+  ways, spaces at an end, a code with several names). CSV templates have a *New value* column for the HR
+  team; `value-mapping.csv` is the file `role-analysis --value-map` reads.
+- `role-analysis --value-map`: an empty line no longer erases the new value given to the same value written
+  another way (`'finance '` and `'Finance'`).
+
 ## [0.13.2] - 2026-12-04
 
 - `role-analysis`: the *Dashboard* sheet, and the first pages of the PDF, are simpler and made to present
